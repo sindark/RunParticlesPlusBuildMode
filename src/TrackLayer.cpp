@@ -84,7 +84,8 @@ TrackLayer::TrackLayer(Track *track) : Layer(),
     _colourConfig(TrackColourConfig::load()),
     _rawMetricsComputed(false),
     _pointDataDirty(false),
-    _whiteBg(QSettings().value("tiles/providerId", "osm_dark").toString() == "none_white")
+    _whiteBg(QSettings().value("tiles/providerId", "osm_dark").toString() == "none_white"),
+    _hasLoadedTrackSiblings(false)
 {
     _timeOfDayMode = _colourConfig.timeOfDayMode;
     bool initBounds = false;
@@ -389,6 +390,7 @@ TrackLayer::project(const Projection &projection)
             pw.matchedRelTime = 0.0f;
             pw.localTodSeconds = 0.0f;
             pw.name = wpt.name;
+            pw.emoji = GLUtil::extractWaypointEmoji(wpt.symbol);
 
             if (wpt.hasTime) {
                 QTime lt = QDateTime::fromSecsSinceEpoch(wpt.time).time();
@@ -671,29 +673,64 @@ TrackLayer::matchStandaloneWaypointsToTracks(const QList<TrackLayerPtr> &trackLa
     if (!isWaypointOnly() || !_projected)
         return;
 
+    struct TrackSpan {
+        qint64 t0;
+        qint64 t1;
+        unsigned int dur;
+    };
+    std::vector<TrackSpan> spans;
+    spans.reserve(size_t(trackLayers.size()));
+    for (const TrackLayerPtr &trk : trackLayers) {
+        if (!trk || trk.get() == this || trk->isWaypointOnly())
+            continue;
+        qint64 t0 = trk->startEpoch();
+        qint64 t1 = trk->endEpoch();
+        if (t0 > 0 && t1 >= t0)
+            spans.push_back({t0, t1, trk->rawDuration()});
+    }
+
+    _hasLoadedTrackSiblings = !spans.empty();
+
+    std::sort(spans.begin(), spans.end(),
+              [](const TrackSpan &a, const TrackSpan &b) { return a.t0 < b.t0; });
+
+    std::vector<qint64> prefixMaxEnd(spans.size(), 0);
+    qint64 runMax = 0;
+    for (size_t i = 0; i < spans.size(); ++i) {
+        if (spans[i].t1 > runMax)
+            runMax = spans[i].t1;
+        prefixMaxEnd[i] = runMax;
+    }
+
+    const qint64 kToleranceSec = 300;
     for (ProjectedWaypoint &pw : _projectedWaypoints) {
         pw.hasMatchedTrackTime = false;
         pw.matchedRelTime = 0.0f;
-        if (!pw.hasTime)
+        if (!pw.hasTime || spans.empty())
+            continue;
+
+        auto upper = std::upper_bound(
+            spans.begin(), spans.end(), pw.epochTime + kToleranceSec,
+            [](qint64 limit, const TrackSpan &s) { return limit < s.t0; });
+        if (upper == spans.begin())
             continue;
 
         qint64 bestSpanDist = std::numeric_limits<qint64>::max();
-        for (const TrackLayerPtr &trk : trackLayers) {
-            if (!trk || trk.get() == this || trk->isWaypointOnly())
-                continue;
-            qint64 t0 = trk->startEpoch();
-            qint64 t1 = trk->endEpoch();
-            if (t0 <= 0 || t1 < t0)
-                continue;
-            if (pw.epochTime >= t0 - 120 && pw.epochTime <= t1 + 120) {
+        size_t idx = size_t(upper - spans.begin());
+        while (idx > 0) {
+            --idx;
+            if (prefixMaxEnd[idx] < pw.epochTime - kToleranceSec)
+                break;
+            const TrackSpan &s = spans[idx];
+            if (pw.epochTime >= s.t0 - kToleranceSec && pw.epochTime <= s.t1 + kToleranceSec) {
                 qint64 dist = 0;
-                if (pw.epochTime < t0) dist = t0 - pw.epochTime;
-                else if (pw.epochTime > t1) dist = pw.epochTime - t1;
+                if (pw.epochTime < s.t0) dist = s.t0 - pw.epochTime;
+                else if (pw.epochTime > s.t1) dist = pw.epochTime - s.t1;
                 if (dist < bestSpanDist) {
                     bestSpanDist = dist;
                     pw.hasMatchedTrackTime = true;
                     pw.matchedRelTime = std::clamp(
-                        float(pw.epochTime - t0), 0.0f, float(trk->rawDuration()));
+                        float(pw.epochTime - s.t0), 0.0f, float(s.dur));
                 }
             }
         }
@@ -971,6 +1008,8 @@ TrackLayer::_drawWaypoints(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
     for (const ProjectedWaypoint &pw : _projectedWaypoints) {
         double appearTime = 0.0;
         if (standalone) {
+            if (syncToPlayback && _hasLoadedTrackSiblings && !pw.hasMatchedTrackTime)
+                continue;
             if (_timeOfDayMode)
                 appearTime = pw.hasTime ? double(pw.localTodSeconds) : 0.0;
             else
@@ -1004,7 +1043,7 @@ TrackLayer::_drawWaypoints(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
 
         QVector4D col(baseCol.x(), baseCol.y(), baseCol.z(), alpha);
         if (GLUtil::inWaypointBatch()) {
-            GLUtil::queueWaypoint(pw.worldPos.x, pw.worldPos.y, radius, col);
+            GLUtil::queueWaypoint(pw.worldPos.x, pw.worldPos.y, radius, col, pw.emoji);
         } else {
             MapPoint w2c = viewCtx.getWorldToCamera() + pw.worldPos;
             QMatrix4x4 mvp = viewCtx.getProjection();

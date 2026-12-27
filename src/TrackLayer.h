@@ -140,6 +140,7 @@ protected:
         bool hasMatchedTrackTime;
         float matchedRelTime;
         QString name;
+        QString emoji;
     };
 
     struct PathMesh {
@@ -214,6 +215,8 @@ protected:
     bool _pointDataDirty;
 
     bool _whiteBg;
+
+    bool _hasLoadedTrackSiblings;
 
 };
 

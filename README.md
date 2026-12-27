@@ -64,8 +64,8 @@ It is designed to load and smoothly animate large personal GPS archives (thousan
 - **Track Markers:**
   - `Classic Dot (With Rim)`, `Soft Glowing Spark`, `Diamond`, `Union Flow Dutch Bike (Cobalt Blue)` (custom 128×128 sprite flipping with travel direction), `Walker`, and `None (Trails Only)`, with adjustable `Marker Size` (`0.7x–3.0x`).
 - **Waypoint Markers:**
-  - Parses GPX `<wpt>` waypoints (both embedded inside walk/ride GPX files and in standalone waypoint-only GPX files) and reveals them at the exact moment the path that laid them down reaches each point (including 24-Hour Clock Mode and optional comet-tail fade).
-  - Emoji and geometric styles: `🌱 Seedling`, `💐 Bouquet`, `👣 Footprints`, `🦋 Butterfly`, `📷 Camera`, `📍 Map Pin`, `⭐ Star`, `Classic Dot (Track-Coloured)`, and `None (Hide Waypoints)`, with adjustable `Waypoint Marker Size` (`0.7x–3.0x`).
+  - Parses GPX `<wpt>` waypoints (embedded inside walk/ride GPX files, in standalone waypoint GPX collections, or in mixed GaiaGPS folder exports) and reveals them at the exact moment the path that laid them down reaches each point (including 24-Hour Clock Mode and optional comet-tail fade).
+  - Defaults to **`Use Emoji from Imported GPX File`**, copying each waypoint's emoji directly from its GPX `<sym>` tag (including GaiaGPS `emoji-👣`, `emoji-💐`, `emoji-📓`, `emoji-🌳`, `emoji-🎨`, `emoji-💧`, `emoji-🥥`, or any bare Unicode emoji, falling back to `🌱`), or lets you override all waypoints with `🌱 Seedling`, `💐 Bouquet`, `👣 Footprints`, `🦋 Butterfly`, `📷 Camera`, `📍 Map Pin`, `⭐ Star`, `Classic Dot (Track-Coloured)`, or `None (Hide Waypoints)`, with adjustable `Waypoint Marker Size` (`0.7x–3.0x`).
 
 ### 9. Framing & Window Management
 - Default startup view centred on Toronto from the Lakeshore to the Beltline Trail, plus `View → Centre on Toronto`.

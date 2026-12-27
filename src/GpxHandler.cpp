@@ -192,9 +192,8 @@ GpxHandler::parse(QFile *gpxFile)
             wptTrack->sport = "Waypoints";
             wptTrack->waypoints = _parsedWaypoints;
             _tracks->append(wptTrack);
-        } else if (_tracks->size() == 1) {
-            (*_tracks)[0]->waypoints.append(_parsedWaypoints);
         } else {
+            QList<Waypoint> unmatchedWaypoints;
             for (const Waypoint &wpt : _parsedWaypoints) {
                 Track *bestTrack = nullptr;
                 if (wpt.hasTime) {
@@ -214,8 +213,10 @@ GpxHandler::parse(QFile *gpxFile)
                             }
                         }
                     }
-                }
-                if (!bestTrack) {
+                    // Timestamped waypoints outside every track in this file are kept
+                    // in a standalone waypoint layer so they can match their actual
+                    // walk/ride GPX files by timestamp instead of snapping to an unrelated track.
+                } else {
                     double bestMeters = std::numeric_limits<double>::infinity();
                     for (Track *trk : *_tracks) {
                         if (!trk || trk->points.isEmpty())
@@ -229,9 +230,22 @@ GpxHandler::parse(QFile *gpxFile)
                         }
                     }
                 }
-                if (!bestTrack)
-                    bestTrack = (*_tracks)[0];
-                bestTrack->waypoints.append(wpt);
+
+                if (bestTrack)
+                    bestTrack->waypoints.append(wpt);
+                else
+                    unmatchedWaypoints.append(wpt);
+            }
+
+            if (!unmatchedWaypoints.isEmpty()) {
+                Track *wptTrack = new Track();
+                QString baseName = QFileInfo(gpxFile->fileName()).completeBaseName();
+                wptTrack->name = baseName.isEmpty()
+                    ? QString("Waypoints")
+                    : (baseName + QString(" (Waypoints)"));
+                wptTrack->sport = "Waypoints";
+                wptTrack->waypoints = unmatchedWaypoints;
+                _tracks->append(wptTrack);
             }
         }
     }

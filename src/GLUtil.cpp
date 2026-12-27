@@ -4,6 +4,7 @@
 
 #include <QDebug>
 #include <QFont>
+#include <QHash>
 #include <QImage>
 #include <QOpenGLBuffer>
 #include <QOpenGLContext>
@@ -12,6 +13,7 @@
 #include <QOpenGLVertexArrayObject>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPair>
 #include <QPen>
 #include <QSettings>
 
@@ -347,7 +349,7 @@ namespace {
     QOpenGLTexture *s_walkerTex = nullptr;
 
     bool s_waypointSettingsLoaded = false;
-    GLUtil::WaypointMarkerType s_waypointType = GLUtil::WaypointMarkerType::Seedling;
+    GLUtil::WaypointMarkerType s_waypointType = GLUtil::WaypointMarkerType::FromGpxFile;
     float s_waypointSizeScale = 1.0f;
     bool s_waypointSyncToPlayback = true;
     bool s_waypointFadeWithComet = false;
@@ -356,9 +358,8 @@ namespace {
     MapPoint s_wptBatchW2C(0., 0.);
     QMatrix4x4 s_wptBatchProj;
     std::vector<CircleInstanceData> s_waypointInstances;
-    QOpenGLTexture *s_waypointTextures[7] = {
-        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr
-    };
+    QHash<QString, std::vector<CircleInstanceData>> s_waypointBuckets;
+    QHash<QString, QOpenGLTexture*> *s_emojiTexCache = nullptr;
 
     void ensureWaypointSettingsLoaded()
     {
@@ -366,8 +367,14 @@ namespace {
             return;
         s_waypointSettingsLoaded = true;
         QSettings qs;
-        s_waypointType = static_cast<GLUtil::WaypointMarkerType>(
-            qs.value("waypoints/type", int(GLUtil::WaypointMarkerType::Seedling)).toInt());
+        int rawType = qs.value("waypoints/typeV2",
+                               int(GLUtil::WaypointMarkerType::FromGpxFile)).toInt();
+        if (rawType < int(GLUtil::WaypointMarkerType::FromGpxFile) ||
+            rawType > int(GLUtil::WaypointMarkerType::None))
+        {
+            rawType = int(GLUtil::WaypointMarkerType::FromGpxFile);
+        }
+        s_waypointType = static_cast<GLUtil::WaypointMarkerType>(rawType);
         s_waypointSizeScale = qBound(0.4f, qs.value("waypoints/sizeScale", 1.0f).toFloat(), 5.0f);
         s_waypointSyncToPlayback = qs.value("waypoints/syncToPlayback", true).toBool();
         s_waypointFadeWithComet = qs.value("waypoints/fadeWithComet", false).toBool();
@@ -465,20 +472,23 @@ namespace {
         }
     }
 
-    QOpenGLTexture* createWaypointEmojiTexture(GLUtil::WaypointMarkerType type)
+    QString presetEmojiForType(GLUtil::WaypointMarkerType type)
     {
-        QString emoji;
         switch (type) {
-        case GLUtil::WaypointMarkerType::Seedling:   emoji = QString::fromUtf8("\xF0\x9F\x8C\xB1"); break; // 🌱
-        case GLUtil::WaypointMarkerType::Bouquet:    emoji = QString::fromUtf8("\xF0\x9F\x92\x90"); break; // 💐
-        case GLUtil::WaypointMarkerType::Footprints: emoji = QString::fromUtf8("\xF0\x9F\x91\xA3"); break; // 👣
-        case GLUtil::WaypointMarkerType::Butterfly:  emoji = QString::fromUtf8("\xF0\x9F\xA6\x8B"); break; // 🦋
-        case GLUtil::WaypointMarkerType::Camera:     emoji = QString::fromUtf8("\xF0\x9F\x93\xB7"); break; // 📷
-        case GLUtil::WaypointMarkerType::Pin:        emoji = QString::fromUtf8("\xF0\x9F\x93\x8D"); break; // 📍
-        case GLUtil::WaypointMarkerType::Star:       emoji = QString::fromUtf8("\xE2\xAD\x90");     break; // ⭐
-        default: return nullptr;
+        case GLUtil::WaypointMarkerType::Seedling:   return QString::fromUtf8("\xF0\x9F\x8C\xB1"); // 🌱
+        case GLUtil::WaypointMarkerType::Bouquet:    return QString::fromUtf8("\xF0\x9F\x92\x90"); // 💐
+        case GLUtil::WaypointMarkerType::Footprints: return QString::fromUtf8("\xF0\x9F\x91\xA3"); // 👣
+        case GLUtil::WaypointMarkerType::Butterfly:  return QString::fromUtf8("\xF0\x9F\xA6\x8B"); // 🦋
+        case GLUtil::WaypointMarkerType::Camera:     return QString::fromUtf8("\xF0\x9F\x93\xB7"); // 📷
+        case GLUtil::WaypointMarkerType::Pin:        return QString::fromUtf8("\xF0\x9F\x93\x8D"); // 📍
+        case GLUtil::WaypointMarkerType::Star:       return QString::fromUtf8("\xE2\xAD\x90");     // ⭐
+        default:                                     return QString::fromUtf8("\xF0\x9F\x8C\xB1"); // 🌱
         }
+    }
 
+    QOpenGLTexture* createWaypointEmojiTexture(const QString &emoji,
+                                               GLUtil::WaypointMarkerType fallbackType)
+    {
         // Render colour emoji natively via Apple Color Emoji into ARGB32_Premultiplied
         QImage canvas(192, 192, QImage::Format_ARGB32_Premultiplied);
         canvas.fill(Qt::transparent);
@@ -552,7 +562,7 @@ namespace {
             fp.end();
         } else {
             QPainter fp(&finalImg);
-            drawFallbackWaypointVector(fp, type);
+            drawFallbackWaypointVector(fp, fallbackType);
             fp.end();
         }
 
@@ -563,14 +573,18 @@ namespace {
         return tex;
     }
 
-    QOpenGLTexture* getWaypointTexture(GLUtil::WaypointMarkerType type)
+    QOpenGLTexture* getEmojiTexture(const QString &emoji,
+                                    GLUtil::WaypointMarkerType fallbackType)
     {
-        int idx = int(type);
-        if (idx < 0 || idx >= 7)
-            return nullptr;
-        if (!s_waypointTextures[idx])
-            s_waypointTextures[idx] = createWaypointEmojiTexture(type);
-        return s_waypointTextures[idx];
+        QString key = emoji.isEmpty() ? presetEmojiForType(fallbackType) : emoji;
+        if (!s_emojiTexCache)
+            s_emojiTexCache = new QHash<QString, QOpenGLTexture*>();
+        auto it = s_emojiTexCache->constFind(key);
+        if (it != s_emojiTexCache->constEnd())
+            return it.value();
+        QOpenGLTexture *tex = createWaypointEmojiTexture(key, fallbackType);
+        s_emojiTexCache->insert(key, tex);
+        return tex;
     }
 
     void ensureInstancedCirclePipeline()
@@ -791,6 +805,33 @@ GLUtil::endCircleBatch()
         s_walkerTex->release();
 }
 
+QString
+GLUtil::extractWaypointEmoji(const QString &symbol)
+{
+    QString s = symbol.trimmed();
+    if (s.isEmpty())
+        return QString();
+
+    if (s.startsWith(QStringLiteral("emoji-"), Qt::CaseInsensitive))
+        s = s.mid(6).trimmed();
+
+    if (s.isEmpty())
+        return QString();
+
+    // Accept strings containing Unicode emoji / pictographs / symbols
+    // (surrogate pairs U+10000+ or BMP symbol blocks >= U+2000).
+    // Ignore plain ASCII Garmin/Gaia names like "Flag, Green" or "red-pin".
+    bool hasSymbolGlyph = false;
+    for (int i = 0; i < int(s.size()); ++i) {
+        const ushort u = s[i].unicode();
+        if (QChar::isHighSurrogate(u) || u >= 0x2000) {
+            hasSymbolGlyph = true;
+            break;
+        }
+    }
+    return hasSymbolGlyph ? s : QString();
+}
+
 void
 GLUtil::setWaypointMarkerSettings(WaypointMarkerType type, float sizeScale,
                                   bool syncToPlayback, bool fadeWithComet)
@@ -838,6 +879,8 @@ GLUtil::beginWaypointBatch(const ViewCtx &viewCtx)
     s_wptBatchW2C = viewCtx.getWorldToCamera();
     s_wptBatchProj = viewCtx.getProjection();
     s_waypointInstances.clear();
+    for (auto it = s_waypointBuckets.begin(); it != s_waypointBuckets.end(); ++it)
+        it.value().clear();
 }
 
 bool
@@ -848,7 +891,8 @@ GLUtil::inWaypointBatch()
 
 void
 GLUtil::queueWaypoint(double worldX, double worldY, float radius,
-                      const QVector4D &color)
+                      const QVector4D &color,
+                      const QString &emoji)
 {
     if (!s_inWaypointBatch || s_waypointType == WaypointMarkerType::None)
         return;
@@ -861,21 +905,70 @@ GLUtil::queueWaypoint(double worldX, double worldY, float radius,
     d.g = color.y();
     d.b = color.z();
     d.a = color.w();
-    s_waypointInstances.push_back(d);
+
+    if (s_waypointType == WaypointMarkerType::FromGpxFile) {
+        static const QString kFallbackEmoji = QString::fromUtf8("\xF0\x9F\x8C\xB1"); // 🌱
+        const QString &key = emoji.isEmpty() ? kFallbackEmoji : emoji;
+        s_waypointBuckets[key].push_back(d);
+    } else {
+        s_waypointInstances.push_back(d);
+    }
 }
 
 void
 GLUtil::endWaypointBatch()
 {
     s_inWaypointBatch = false;
-    if (s_waypointType == WaypointMarkerType::None || s_waypointInstances.empty())
+    if (s_waypointType == WaypointMarkerType::None)
         return;
 
     ensureInstancedCirclePipeline();
     QOpenGLFunctions_4_1_Core *f = GLUtil::gl();
 
+    if (s_waypointType == WaypointMarkerType::FromGpxFile) {
+        std::vector<QPair<QOpenGLTexture*, const std::vector<CircleInstanceData>*>> drawBatches;
+        for (auto it = s_waypointBuckets.constBegin(); it != s_waypointBuckets.constEnd(); ++it) {
+            if (it.value().empty())
+                continue;
+            QOpenGLTexture *tex = getEmojiTexture(it.key(), WaypointMarkerType::Seedling);
+            if (tex)
+                drawBatches.push_back({tex, &it.value()});
+        }
+        if (drawBatches.empty())
+            return;
+
+        f->glEnable(GL_BLEND);
+        f->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+        s_instCircleShader->bind();
+        s_instCircleShader->setUniformValue("uProj", s_wptBatchProj);
+        s_instCircleShader->setUniformValue("uSizeScale", s_waypointSizeScale * 1.95f);
+        s_instCircleShader->setUniformValue("uMarkerType", 3);
+        s_instCircleShader->setUniformValue("uSpriteTex", 0);
+
+        s_instCircleVao->bind();
+        s_instCircleDataVbo->bind();
+        for (const auto &batch : drawBatches) {
+            batch.first->bind(0);
+            s_instCircleDataVbo->allocate(
+                batch.second->data(),
+                int(batch.second->size() * sizeof(CircleInstanceData)));
+            f->glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4,
+                                     GLsizei(batch.second->size()));
+            batch.first->release();
+        }
+        s_instCircleVao->release();
+        s_instCircleShader->release();
+        return;
+    }
+
+    if (s_waypointInstances.empty())
+        return;
+
     bool isDot = (s_waypointType == WaypointMarkerType::ClassicDot);
-    QOpenGLTexture *tex = isDot ? nullptr : getWaypointTexture(s_waypointType);
+    QOpenGLTexture *tex = isDot
+        ? nullptr
+        : getEmojiTexture(presetEmojiForType(s_waypointType), s_waypointType);
     int shaderMarkerMode = isDot ? 0 : 3;
     float baseSpriteBoost = isDot ? 1.0f : 1.95f;
 

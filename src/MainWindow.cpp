@@ -196,6 +196,20 @@ static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, 
     bool currentSync = GLUtil::waypointSyncToPlayback();
     bool currentFade = GLUtil::waypointFadeWithComet();
 
+    QAction *fromGpxAct = new QAction("Use Emoji from Imported GPX File", parent);
+    fromGpxAct->setCheckable(true);
+    fromGpxAct->setData(int(GLUtil::WaypointMarkerType::FromGpxFile));
+    fromGpxAct->setToolTip(
+        QString::fromUtf8(
+            "Copy each waypoint's emoji marker from its imported GPX <sym> tag "
+            "(for example, GaiaGPS emoji-\xF0\x9F\x91\xA3, emoji-\xF0\x9F\x92\x90, "
+            "emoji-\xF0\x9F\x93\x93). Falls back to \xF0\x9F\x8C\xB1 if no emoji is specified."));
+    if (currentType == GLUtil::WaypointMarkerType::FromGpxFile)
+        fromGpxAct->setChecked(true);
+    typeGroup->addAction(fromGpxAct);
+    wptMenu->addAction(fromGpxAct);
+    wptMenu->addSeparator();
+
     struct WaypointItem { GLUtil::WaypointMarkerType type; QString label; };
     const WaypointItem items[] = {
         { GLUtil::WaypointMarkerType::Seedling,   QString::fromUtf8("\xF0\x9F\x8C\xB1 Seedling") },
@@ -222,7 +236,7 @@ static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, 
             return;
         GLUtil::WaypointMarkerType t =
             static_cast<GLUtil::WaypointMarkerType>(act->data().toInt());
-        QSettings().setValue("waypoints/type", int(t));
+        QSettings().setValue("waypoints/typeV2", int(t));
         GLUtil::setWaypointMarkerSettings(t,
                                           GLUtil::waypointSizeScale(),
                                           GLUtil::waypointSyncToPlayback(),

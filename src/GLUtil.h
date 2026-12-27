@@ -3,6 +3,7 @@
 
 #include <QMatrix4x4>
 #include <QOpenGLFunctions_4_1_Core>
+#include <QString>
 #include <QVector4D>
 
 #include "Types.h"
@@ -21,15 +22,16 @@ namespace GLUtil
     };
 
     enum class WaypointMarkerType {
-        Seedling = 0,
-        Bouquet = 1,
-        Footprints = 2,
-        Butterfly = 3,
-        Camera = 4,
-        Pin = 5,
-        Star = 6,
-        ClassicDot = 7,
-        None = 8
+        FromGpxFile = 0,
+        Seedling = 1,
+        Bouquet = 2,
+        Footprints = 3,
+        Butterfly = 4,
+        Camera = 5,
+        Pin = 6,
+        Star = 7,
+        ClassicDot = 8,
+        None = 9
     };
 
     QOpenGLFunctions_4_1_Core* gl();
@@ -54,6 +56,8 @@ namespace GLUtil
 
     void endCircleBatch();
 
+    QString extractWaypointEmoji(const QString &symbol);
+
     void setWaypointMarkerSettings(WaypointMarkerType type, float sizeScale,
                                    bool syncToPlayback, bool fadeWithComet);
 
@@ -68,7 +72,8 @@ namespace GLUtil
     void beginWaypointBatch(const ViewCtx &viewCtx);
 
     void queueWaypoint(double worldX, double worldY, float radius,
-                       const QVector4D &color);
+                       const QVector4D &color,
+                       const QString &emoji = QString());
 
     bool inWaypointBatch();
 
