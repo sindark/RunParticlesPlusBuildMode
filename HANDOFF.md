@@ -80,7 +80,7 @@ Understanding *why* each feature exists keeps future UI, camera, and shader chan
 ### F. Urban GPS Peculiarities & the GPS Gap Filter
 - **Indoor GPS "porcupines":** Inside buildings (e.g., McLennan Physical Laboratories, Massey College, Robarts Library), GPS receivers log dense starburst jiggles mostly in the lowest speed bands (`Indigo` / `Blue`). Keep raw tracks un-smoothed by default so analytical videos can showcase this real-world phenomenon.
 - **Urban canyon multipath:** Tall downtown towers cause cruder, angular tracks compared with open-sky areas like U of T campus.
-- **Why `300 m` raw-step GPS Gap Filter works best:** Evaluates raw GPS step distances so cross-city signal-loss teleports are hidden without breaking straight roads or short multipath steps.
+- **Why raw-step GPS Gap Filtering + gap-preserving LOD works best:** Evaluates raw GPS step distances (default `1000 m`, customisable via `Colouring → Set Gap Filter Threshold (Hide Jumps Over ... m)...`), and `TrackLayer::project()` splits Douglas-Peucker LOD runs at `> 50 m` steps / `<trkseg>` breaks so zoomed-out straight streets are never wiped out across a single gap.
 
 ### G. Batched OpenGL Rendering & Personalised Icon / Markers
 - **Unselected tracks (`src/Map.cpp`):** Merged into one vertex-extruded `GL_TRIANGLES` buffer (`ensureBatchShader()` inline GLSL) sorted by `timeStart` and drawn in one `glDrawElements` call.
@@ -134,12 +134,12 @@ Once the current build on `master` compiles green and is verified by Milan, cand
   - **Hotkey Cheat Sheet (`?` / `/`) & Written Explanations (`src/MainWindow.h/.cpp`):** Centred dark/light overlay via `CheatSheetKeyFilter` on `qApp`, `View → Hotkeys Reference`, and menu tooltips.
   - **Zoom Out Dynamically to Follow Tracks (`src/TrackColourEngine.h`, `src/TrackLayer.h/.cpp`, `src/GLWidget.h/.cpp`, `src/MainWindow.h/.cpp`):** Zoom-out only with ~18 px edge buffer, GPS-gap exclusion, and mutually exclusive `View → Dynamic Zoom Mode` group synced with `Colouring → Scaling`.
   - **AI Studio Build Cleanup (`HANDOFF.md`, `README.md`, `resources/about.html`, `.gitignore`, legacy file removal):** Updated docs and About text for AI Studio Build mode, fixed `LICENSE.txt` link, and removed unreferenced 2013 Cinder/Qt 4 files (`src/RunParticlesApp.cpp`, `include/Resources.h`, `xcode/Makefile`, `xcode/CinderApp.icns`, `xcode/RunParticles.icns`).
+  - **Dynamic Zoom Menu & Gap Filter Fixes (`src/MainWindow.cpp`, `src/TrackLayer.cpp`, `src/TrackColourEngine.h`):**
+    - Fixed `_syncDynamicZoomMenus()` so `View → Dynamic Zoom Mode` and `Colouring → Speed, Slope & Elevation Scaling` always display strictly one checkmark on macOS (temporarily toggling `setExclusive(false)` while syncing all items without blocking `QAction::changed()`), and escaped `&` as `&&` in menu labels.
+    - Fixed `TrackLayer::project()` with `simplifyPreservingBreaks()` so Douglas-Peucker LOD simplification never merges long straight streets across GPS gaps, raised the default gap filter threshold to `1000 m` (`tracks/gapThresholdMetersV3`), and clarified the menu label to `Set Gap Filter Threshold (Hide Jumps Over %1 m)...`.
 - **Immediate Next Steps:**
   1. Push these changes to GitHub in **one commit** (without `[skip ci]`) via AI Studio's GitHub panel so GitHub Actions builds `RunParticlesPlus-macOS.zip`.
-  2. Download `RunParticlesPlus-macOS.zip` from GitHub Actions and test:
-     - Updated 4-quadrant app icon (Finder, Dock, About dialog)
-     - Pressing **`/`** or **`Shift+/` (`?`)** toggles the shortcuts overlay (`Esc` or click closes it)
-     - `View → 24-Hour Clock (Time-of-Day) Mode` with `HH:MM:SS` readout and `512x`–`2048x` speeds
-     - `Colouring → Comet-Tail / Fading Wake Trails` (`5m`–`2h` and `Off`) on unselected and selected tracks
-     - `View → Dynamic Zoom Mode → Zoom Out Dynamically to Follow Tracks` (~18 px edge buffer, zoom-out only, mutually exclusive with `Current View Area Percentiles`)
+  2. Download `RunParticlesPlus-macOS.zip` from GitHub Actions and verify:
+     - `View → Dynamic Zoom Mode` shows strictly one checkmark at a time and displays `Fixed Camera & Whole Dataset / Manual Scaling` cleanly
+     - Long straight streets remain intact when zoomed out (only actual GPS jumps over `1000 m` are hidden; adjust threshold anytime in `Colouring → Set Gap Filter Threshold (Hide Jumps Over 1000 m)...`)
   3. After verification, choose any desired items from Section 4.

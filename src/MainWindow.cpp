@@ -44,6 +44,7 @@
 #include <QScreen>
 #include <QSettings>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QTextEdit>
 #include <QTimer>
@@ -928,7 +929,7 @@ MainWindow::MainWindow(QWidget * parent,
     _dynamicZoomGroup->setExclusive(true);
 
     QAction *dynNeitherAct = new QAction(
-        "Neither (Fixed Camera & Whole Dataset / Manual Scaling)", this);
+        "Neither (Fixed Camera && Whole Dataset / Manual Scaling)", this);
     dynNeitherAct->setCheckable(true);
     dynNeitherAct->setData(0);
     dynNeitherAct->setToolTip(
@@ -1299,7 +1300,7 @@ MainWindow::_setupTrackColouringMenu()
         { TrackColourTheme::Neon,        "Neon / Vivid" },
         { TrackColourTheme::WarmSunset,  "Warm Sunset" },
         { TrackColourTheme::CoolOcean,   "Cool Ocean" },
-        { TrackColourTheme::EarthForest, "Earth & Forest" }
+        { TrackColourTheme::EarthForest, "Earth && Forest" }
     };
     for (const auto &item : themeItems) {
         QAction *act = new QAction(item.label, this);
@@ -1328,7 +1329,7 @@ MainWindow::_setupTrackColouringMenu()
 
     colourMenu->addSeparator();
 
-    QMenu *scaleMenu = colourMenu->addMenu("Speed, Slope & Elevation Scaling");
+    QMenu *scaleMenu = colourMenu->addMenu("Speed, Slope && Elevation Scaling");
     _scaleModeGroup = new QActionGroup(this);
     _scaleModeGroup->setExclusive(true);
 
@@ -1445,7 +1446,7 @@ MainWindow::_setupTrackColouringMenu()
     });
     scaleMenu->addAction(setEleRangeAct);
 
-    _showLegendAction = new QAction("Show / Copy Speed, Slope & Elevation Legend...", this);
+    _showLegendAction = new QAction("Show / Copy Speed, Slope && Elevation Legend...", this);
     connect(_showLegendAction, &QAction::triggered,
             this, &MainWindow::slotShowLegendDialog);
     colourMenu->addAction(_showLegendAction);
@@ -1570,7 +1571,7 @@ MainWindow::_setupTrackColouringMenu()
     colourMenu->addAction(hideDotsAct);
 
     _setGapThresholdAction = new QAction(
-        QString("Set Gap Filter Threshold (%1 m)...").arg(int(_colourConfig.gapThresholdMeters)),
+        QString("Set Gap Filter Threshold (Hide Jumps Over %1 m)...").arg(int(_colourConfig.gapThresholdMeters)),
         this);
     connect(_setGapThresholdAction, &QAction::triggered,
             this, &MainWindow::slotSetGapThreshold);
@@ -1846,29 +1847,25 @@ MainWindow::slotDynamicZoomModeSelected(QAction *action)
 void
 MainWindow::_syncDynamicZoomMenus()
 {
-    if (_scaleModeGroup) {
-        for (QAction *a : _scaleModeGroup->actions()) {
-            if (a->data().toInt() == int(_colourConfig.scaleMode)) {
-                a->blockSignals(true);
-                a->setChecked(true);
-                a->blockSignals(false);
-            }
+    auto syncExclusiveGroup = [](QActionGroup *group, int targetData) {
+        if (!group)
+            return;
+        QSignalBlocker gb(group);
+        group->setExclusive(false);
+        for (QAction *a : group->actions()) {
+            a->setChecked(a->data().toInt() == targetData);
         }
-    }
-    if (_dynamicZoomGroup) {
-        int activeChoice = 0;
-        if (_colourConfig.scaleMode == MetricScaleMode::ViewportPercentiles)
-            activeChoice = 1;
-        else if (_colourConfig.dynamicFollowZoom)
-            activeChoice = 2;
-        for (QAction *a : _dynamicZoomGroup->actions()) {
-            if (a->data().toInt() == activeChoice) {
-                a->blockSignals(true);
-                a->setChecked(true);
-                a->blockSignals(false);
-            }
-        }
-    }
+        group->setExclusive(true);
+    };
+
+    syncExclusiveGroup(_scaleModeGroup, int(_colourConfig.scaleMode));
+
+    int activeChoice = 0;
+    if (_colourConfig.scaleMode == MetricScaleMode::ViewportPercentiles)
+        activeChoice = 1;
+    else if (_colourConfig.dynamicFollowZoom)
+        activeChoice = 2;
+    syncExclusiveGroup(_dynamicZoomGroup, activeChoice);
 }
 
 int
@@ -1987,7 +1984,7 @@ MainWindow::slotSetGapThreshold()
         _gapFilterAction->setChecked(true);
     if (_setGapThresholdAction)
         _setGapThresholdAction->setText(
-            QString("Set Gap Filter Threshold (%1 m)...").arg(int(metres)));
+            QString("Set Gap Filter Threshold (Hide Jumps Over %1 m)...").arg(int(metres)));
     slotReapplyTrackColouring();
 }
 

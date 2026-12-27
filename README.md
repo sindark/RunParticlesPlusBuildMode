@@ -50,7 +50,7 @@ It is designed to load and smoothly animate large personal GPS archives (thousan
 - **In-Map Legend Overlay:** Optional live legend card rendered directly inside the map viewport with corner presets (`Top-Left`, `Top-Right`, `Bottom-Left`, `Bottom-Right`), automatic dark/light card styling based on the active basemap, and click-and-drag custom placement.
 
 ### 6. GPS Gap Filter (`Colouring` / GPX Import)
-- Suppresses straight jump lines larger than a configurable threshold (default `300 m`) using raw GPS step distances—cleaning up signal-loss teleports without breaking legitimate straight roads when zoomed out.
+- Suppresses straight jump lines larger than a configurable threshold (default `1000 m`) using raw GPS step distances and gap-preserving LOD simplification—cleaning up signal-loss teleports without removing legitimate straight streets when zoomed out.
 - Optional `<trkseg>` break handling and `Hide Dots During GPS Gaps` toggle.
 - `GpxHandler` parses `<ele>` (elevation), `<type>` (activity type), and `<trkseg>` breaks.
 

@@ -64,7 +64,7 @@ struct TrackColourConfig {
     double minEleMeters = 75.0;
     double maxEleMeters = 180.0;
     bool gapFilterEnabled = true;
-    double gapThresholdMeters = 300.0;
+    double gapThresholdMeters = 1000.0;
     bool breakOnTrackSegment = false;
     bool hideParticlesInGaps = false;
     bool timeOfDayMode = false;
@@ -94,7 +94,7 @@ struct TrackColourConfig {
         c.minEleMeters = qs.value("colouring/minEleMeters", 75.0).toDouble();
         c.maxEleMeters = qs.value("colouring/maxEleMeters", 180.0).toDouble();
         c.gapFilterEnabled = qs.value("tracks/gapFilterEnabled", true).toBool();
-        c.gapThresholdMeters = qs.value("tracks/gapThresholdMetersV2", 300.0).toDouble();
+        c.gapThresholdMeters = qs.value("tracks/gapThresholdMetersV3", 1000.0).toDouble();
         c.breakOnTrackSegment = qs.value("tracks/breakOnTrackSegmentV2", false).toBool();
         c.hideParticlesInGaps = qs.value("tracks/hideParticlesInGaps", false).toBool();
         c.timeOfDayMode = qs.value("playback/timeOfDayMode", false).toBool();
@@ -122,7 +122,7 @@ struct TrackColourConfig {
         qs.setValue("colouring/minEleMeters", minEleMeters);
         qs.setValue("colouring/maxEleMeters", maxEleMeters);
         qs.setValue("tracks/gapFilterEnabled", gapFilterEnabled);
-        qs.setValue("tracks/gapThresholdMetersV2", gapThresholdMeters);
+        qs.setValue("tracks/gapThresholdMetersV3", gapThresholdMeters);
         qs.setValue("tracks/breakOnTrackSegmentV2", breakOnTrackSegment);
         qs.setValue("tracks/hideParticlesInGaps", hideParticlesInGaps);
         qs.setValue("playback/timeOfDayMode", timeOfDayMode);

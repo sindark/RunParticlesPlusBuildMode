@@ -240,6 +240,42 @@ TrackLayer::applyColourConfig(const TrackColourConfig &cfg,
     bumpBatchRevision();
 }
 
+static Path
+simplifyPreservingBreaks(const Path &input,
+                         const QVector<bool> &breakBefore,
+                         double epsilon,
+                         QVector<bool> *outBreakBefore)
+{
+    Path result;
+    if (outBreakBefore)
+        outBreakBefore->clear();
+    const int n = int(input.size());
+    if (n == 0)
+        return result;
+
+    int runStart = 0;
+    while (runStart < n) {
+        int runEnd = runStart + 1;
+        while (runEnd < n &&
+               !(runEnd < int(breakBefore.size()) && breakBefore[runEnd])) {
+            ++runEnd;
+        }
+        Path run = input.mid(runStart, runEnd - runStart);
+        Path simplified = (run.size() >= 3)
+            ? PathUtil::DouglasPeucker(run, epsilon)
+            : run;
+        for (int k = 0; k < int(simplified.size()); ++k) {
+            result.push_back(simplified[k]);
+            if (outBreakBefore) {
+                bool isBreak = (k == 0 && runStart > 0);
+                outBreakBefore->push_back(isBreak);
+            }
+        }
+        runStart = runEnd;
+    }
+    return result;
+}
+
 void
 TrackLayer::project(const Projection &projection)
 {
@@ -261,7 +297,20 @@ TrackLayer::project(const Projection &projection)
     MapPoint lastPt(std::numeric_limits<double>::infinity(),
                     std::numeric_limits<double>::infinity());
 
-    for (const TrackPoint &pt : _track->points) {
+    QVector<bool> hiBreakBefore;
+    bool pendingBreak = false;
+    const QList<TrackPoint> &pts = _track->points;
+    const int numPts = int(pts.size());
+    hiBreakBefore.reserve(numPts);
+
+    for (int i = 0; i < numPts; ++i) {
+        const TrackPoint &pt = pts[i];
+        if (i > 0) {
+            double stepM = TrackColourEngine::haversineMeters(pts[i - 1].pos, pt.pos);
+            if (pt.segmentBreak || stepM > 50.0)
+                pendingBreak = true;
+        }
+
         MapPoint worldPt = projection.toProjection(pt.pos);
         if (!boundsInitialized) {
             _bounds = BoundingBox(worldPt, worldPt);
@@ -273,18 +322,22 @@ TrackLayer::project(const Projection &projection)
             _bounds.lowerRight.y = std::min(_bounds.lowerRight.y, worldPt.y);
         }
         MapPoint relPt = worldPt - _positionOffset;
-        if (glm::length(relPt - lastPt) < 4.)
+        if (!pendingBreak && !_path_hi.isEmpty() && glm::length(relPt - lastPt) < 4.)
             continue;
         lastPt = relPt;
         PathPoint newPt;
         newPt.pos = relPt;
         newPt.time = float(pt.time - startTime);
         _path_hi.push_back(newPt);
+        hiBreakBefore.push_back((_path_hi.size() > 1) ? pendingBreak : false);
+        pendingBreak = false;
     }
 
-    _path_md = PathUtil::DouglasPeucker(_path_hi, 16.);
-    _path_lo = PathUtil::DouglasPeucker(_path_md, 50.);
-    _path_xlo = PathUtil::DouglasPeucker(_path_lo, 200.);
+    QVector<bool> mdBreaks;
+    QVector<bool> loBreaks;
+    _path_md = simplifyPreservingBreaks(_path_hi, hiBreakBefore, 16., &mdBreaks);
+    _path_lo = simplifyPreservingBreaks(_path_md, mdBreaks, 50., &loBreaks);
+    _path_xlo = simplifyPreservingBreaks(_path_lo, loBreaks, 200., nullptr);
     _pointDataDirty = true;
     _projected = true;
     bumpBatchRevision();
