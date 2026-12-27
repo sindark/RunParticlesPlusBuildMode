@@ -29,6 +29,8 @@ protected:
     bool _markSegmentBreak;
     
     TrackPoint _currentPoint;
+    Waypoint _currentWaypoint;
+    QList<Waypoint> _parsedWaypoints;
     
     Track *_currentTrack;
     
@@ -36,7 +38,7 @@ protected:
     
     int _depth;
     
-    bool _inPoint, _foundLat, _foundLon, _foundTime;
+    bool _inPoint, _inWaypoint, _foundLat, _foundLon, _foundTime;
 
 };
 

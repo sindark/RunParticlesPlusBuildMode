@@ -28,6 +28,9 @@ struct TrackBatchSegment
     float width;
 };
 
+class TrackLayer;
+typedef std::shared_ptr<TrackLayer> TrackLayerPtr;
+
 class TrackLayer : public Layer
 {
 public:
@@ -35,7 +38,8 @@ public:
     enum {
         Pass_UnselectedPath = PassLayer_Track,
         Pass_SelectedPath = PassLayer_Track + 1,
-        Pass_Particles = PassLayer_Track + 2,
+        Pass_Waypoints = PassLayer_Track + 2,
+        Pass_Particles = PassLayer_Track + 3,
         Pass_Count
     } TrackLayerPasses;
 
@@ -54,6 +58,8 @@ public:
     virtual QDateTime startTime() const;
 
     virtual unsigned int duration() const;
+
+    unsigned int rawDuration() const { return _duration; }
 
     virtual PassMap passes() const;
 
@@ -82,6 +88,16 @@ public:
     void setTrackWidth(unsigned int width);
 
     const Track* getTrack() const;
+
+    int waypointCount() const;
+
+    bool isWaypointOnly() const;
+
+    qint64 startEpoch() const;
+
+    qint64 endEpoch() const;
+
+    void matchStandaloneWaypointsToTracks(const QList<TrackLayerPtr> &trackLayers);
 
     void applyColourConfig(const TrackColourConfig &cfg,
                            const MetricPercentiles &pct);
@@ -115,6 +131,17 @@ public:
 
 protected:
 
+    struct ProjectedWaypoint {
+        MapPoint worldPos;
+        float relTime;
+        qint64 epochTime;
+        float localTodSeconds;
+        bool hasTime;
+        bool hasMatchedTrackTime;
+        float matchedRelTime;
+        QString name;
+    };
+
     struct PathMesh {
         QOpenGLVertexArrayObject vao;
         QOpenGLBuffer vbo;
@@ -138,6 +165,8 @@ protected:
 
     bool _hasGapInTimeSpan(float tStart, float tEnd) const;
 
+    void _drawWaypoints(const ViewCtx&, const TimeCtx&);
+
     void _drawParticle(const ViewCtx&, const TimeCtx&);
 
     bool _findTime(const Path &path,
@@ -155,6 +184,8 @@ protected:
     Path _path_hi, _path_md, _path_lo, _path_xlo;
 
     PathMesh _vboHi, _vboMd, _vboLo, _vboXLo;
+
+    QVector<ProjectedWaypoint> _projectedWaypoints;
 
     bool _isSetup;
 
@@ -185,7 +216,5 @@ protected:
     bool _whiteBg;
 
 };
-
-typedef std::shared_ptr<TrackLayer> TrackLayerPtr;
 
 #endif

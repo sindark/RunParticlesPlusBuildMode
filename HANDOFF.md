@@ -1,6 +1,6 @@
 # RunParticlesPlus — AI Studio Build Handoff & Continuity Guide
 
-This document guides **Google AI Studio (Build mode)** working directly with the **`sindark/RunParticlesPlus`** GitHub repository (`https://github.com/sindark/RunParticlesPlus`), a macOS Apple Silicon (`arm64`) fork of Doug Letterman's open-source C++17 / Qt 6 / OpenGL GPS track animator `dal/RunParticles`.
+This document guides **Google AI Studio (Build mode)** working directly with the **`sindark/RunParticlesPlusBuildMode`** GitHub repository (`https://github.com/sindark/RunParticlesPlusBuildMode`)—the active development repository for **RunParticlesPlus** (superseding the earlier Playground-mode `sindark/RunParticlesPlus` repo), a macOS Apple Silicon (`arm64`) fork of Doug Letterman's open-source C++17 / Qt 6 / OpenGL GPS track animator `dal/RunParticles`.
 
 ---
 
@@ -85,7 +85,7 @@ Understanding *why* each feature exists keeps future UI, camera, and shader chan
 ### G. Batched OpenGL Rendering & Personalised Icon / Markers
 - **Unselected tracks (`src/Map.cpp`):** Merged into one vertex-extruded `GL_TRIANGLES` buffer (`ensureBatchShader()` inline GLSL) sorted by `timeStart` and drawn in one `glDrawElements` call.
 - **Selected tracks (`resources/track1.vert`, `track1.geom`, `track1.frag`):** Drawn via `TrackLayer::draw()`.
-- **Instanced markers (`src/GLUtil.cpp`):** All particle markers draw in 1 `glDrawArraysInstanced` call, including the custom 128×128 `Union Flow Dutch Bike (Cobalt Blue)` sprite flipping horizontally with travel direction.
+- **Instanced markers (`src/GLUtil.cpp`):** All particle markers draw in 1 `glDrawArraysInstanced` call (`Track Markers` menu, including the custom 128×128 `Union Flow Dutch Bike (Cobalt Blue)` sprite flipping horizontally with travel direction). GPX `<wpt>` waypoints render in a separate instanced `Pass_Waypoints` batch (`Waypoint Markers` menu) using native Apple Color Emoji sprites (`🌱`, `💐`, `👣`, `🦋`, `📷`, `📍`, `⭐`, with subtle contrast halo + vector fallback) or track-coloured dots, appearing when the path that laid them down reaches each waypoint (and matching standalone waypoint-only GPX files to loaded tracks by timestamp).
 - **4-Quadrant App Icon (`resources/make_icon.swift`):** Built during CI before `qmake` via `swift resources/make_icon.swift resources/RunParticles.icns` + `iconutil` (and also refreshes `assets/RunParticles.iconset/icon_128x128.png` for `AboutDialog`), showing 4 basemap quadrants overlaid with 8 smooth Catmull-Rom exploratory, terrain-following GPS trails (ravines, waterfront loops, contour-hugging curves, and neighbourhood meanders) and glowing particle heads.
 
 ---
@@ -127,24 +127,16 @@ Once the current build on `master` compiles green and is verified by Milan, cand
 
 ## 7. Current State & Immediate Checklist for AI Studio Build
 
-- **Verified & Implemented (Ready for Single macOS Build):**
-  - **App Icon Fix (`xcode/RunParticles.pro`, `resources/make_icon.swift`):** Bundles the CI-generated 4-quadrant `../resources/RunParticles.icns` and refreshes `assets/RunParticles.iconset/icon_128x128.png` for the About dialog.
-  - **24-Hour Clock ("Time-of-Day") Mode (`src/TrackColourEngine.h`, `src/TrackLayer.h/.cpp`, `src/Map.h/.cpp`, `src/PlaybackWidget.h/.cpp`, `src/GLWidget.h/.cpp`, `src/MainWindow.h/.cpp`):** Real local start-time playback (`00:00:00`–`24:00:00`), `HH:MM:SS` readout, and `512x` / `1024x` / `2048x` speeds.
-  - **Comet-Tail / Fading Wake Trails (`src/TrackColourEngine.h`, `src/TrackLayer.h/.cpp`, `src/Map.cpp`, `resources/track1.geom`, `resources/track1.frag`, `src/MainWindow.h/.cpp`):** `Off`, `5m`, `15m`, `30m`, `1h`, `2h` quadratic fade in both batch and selected-track shaders.
-  - **Hotkey Cheat Sheet (`?` / `/`) & Written Explanations (`src/MainWindow.h/.cpp`):** Centred dark/light overlay via `CheatSheetKeyFilter` on `qApp`, `View → Hotkeys Reference`, and menu tooltips.
-  - **Zoom Out Dynamically to Follow Tracks (`src/TrackColourEngine.h`, `src/TrackLayer.h/.cpp`, `src/GLWidget.h/.cpp`, `src/MainWindow.h/.cpp`):** Zoom-out only with ~18 px edge buffer, GPS-gap exclusion, and mutually exclusive `View → Dynamic Zoom Mode` group synced with `Colouring → Scaling`.
-  - **AI Studio Build Cleanup (`HANDOFF.md`, `README.md`, `resources/about.html`, `.gitignore`, legacy file removal):** Updated docs and About text for AI Studio Build mode, fixed `LICENSE.txt` link, and removed unreferenced 2013 Cinder/Qt 4 files (`src/RunParticlesApp.cpp`, `include/Resources.h`, `xcode/Makefile`, `xcode/CinderApp.icns`, `xcode/RunParticles.icns`).
-  - **Dynamic Zoom Menu & Gap Filter Fixes (`src/MainWindow.cpp`, `src/TrackLayer.cpp`, `src/TrackColourEngine.h`):**
-    - Fixed `_syncDynamicZoomMenus()` so `View → Dynamic Zoom Mode` and `Colouring → Speed, Slope & Elevation Scaling` always display strictly one checkmark on macOS (temporarily toggling `setExclusive(false)` while syncing all items without blocking `QAction::changed()`), and escaped `&` as `&&` in menu labels.
-    - Fixed `TrackLayer::project()` with `simplifyPreservingBreaks()` so Douglas-Peucker LOD simplification never merges long straight streets across GPS gaps, raised the default gap filter threshold to `1000 m` (`tracks/gapThresholdMetersV3`), and clarified the menu label to `Set Gap Filter Threshold (Hide Jumps Over %1 m)...`.
-  - **On-Map Local Clock & Organic Icon Redesign (`src/TrackColourEngine.h`, `src/MainWindow.h/.cpp`, `resources/make_icon.swift`):**
-    - Added checkable `View → Show On-Map Local Clock (24-Hour Mode)` (`view/showOnMapClock`, default on) rendering a transparent, basemap-contrasting `HH:MM` clock in the bottom-right corner of `_glWidget` whenever 24-Hour Clock Mode is active, with `hotkeySpeedIndicator` automatically stacking above it.
-    - Redesigned `resources/make_icon.swift` with 8 smooth Catmull-Rom exploratory, terrain-following trails and proportional halos across all four basemap quadrants.
+- **Ready to Push & Build on GitHub Actions (`sindark/RunParticlesPlusBuildMode`):**
+  - **GPX Waypoint Markers (`src/Types.h/.cpp`, `src/GpxHandler.h/.cpp`, `src/GLUtil.h/.cpp`, `src/TrackLayer.h/.cpp`, `src/Map.cpp`, `src/MainWindow.h/.cpp`):** Parses `<wpt>` waypoints (embedded in track GPX files or in standalone waypoint GPX files), syncs their appearance to when the track that laid them down passes each point (plus 24-Hour Clock Mode and optional comet-tail fade), renames `Markers` to `Track Markers`, and adds the adjacent `Waypoint Markers` menu with `🌱 Seedling`, `💐 Bouquet`, `👣 Footprints`, `🦋 Butterfly`, `📷 Camera`, `📍 Map Pin`, `⭐ Star`, `Classic Dot (Track-Coloured)`, `None`, size presets (`0.7x–3.0x`), playback sync/fade toggles, and a loaded-waypoint counter.
+  - **Tile User-Agent URL (`src/OsmTileSource.h`):** Updated to `sindark/RunParticlesPlusBuildMode`.
+- **Previously Built & Verified on macOS (`sindark/RunParticlesPlusBuildMode`):**
+  - **App Icon Fix & Organic Track Redesign (`xcode/RunParticles.pro`, `resources/make_icon.swift`)**
+  - **24-Hour Clock ("Time-of-Day") Mode & On-Map Local Clock**
+  - **Comet-Tail / Fading Wake Trails**
+  - **Hotkey Cheat Sheet (`?` / `/`) & Written Explanations**
+  - **Zoom Out Dynamically to Follow Tracks & Mutually Exclusive Dynamic Zoom Menu**
+  - **Gap-Preserving LOD Simplification (`1000 m` default gap threshold)**
 - **Immediate Next Steps:**
-  1. Push these changes to GitHub in **one commit** (without `[skip ci]`) via AI Studio's GitHub panel so GitHub Actions builds `RunParticlesPlus-macOS.zip`.
-  2. Download `RunParticlesPlus-macOS.zip` from GitHub Actions and verify:
-     - `View → Dynamic Zoom Mode` shows strictly one checkmark at a time and displays `&` cleanly
-     - Long straight streets remain intact when zoomed out (default gap filter threshold `1000 m`)
-     - `View → Show On-Map Local Clock (24-Hour Mode)` displays a clean `HH:MM` clock in the bottom-right corner during 24-Hour Clock Mode (with `Speed: ...` stacking above it)
-     - Updated app icon shows organic, terrain-following exploratory trails in Finder, Dock, and About dialog
-  3. After verification, choose any desired items from Section 4.
+  1. Push this commit to `sindark/RunParticlesPlusBuildMode` via AI Studio's GitHub button and download the new `RunParticlesPlus-macOS.zip` from the **Actions** tab.
+  2. Test with walk/ride GPX files containing waypoints (including `💐`, `👣`, and `🌱` styles, size options, and playback/24-hour sync).

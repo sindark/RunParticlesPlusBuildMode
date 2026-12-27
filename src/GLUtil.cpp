@@ -3,6 +3,7 @@
 #include "Util.h"
 
 #include <QDebug>
+#include <QFont>
 #include <QImage>
 #include <QOpenGLBuffer>
 #include <QOpenGLContext>
@@ -14,6 +15,7 @@
 #include <QPen>
 #include <QSettings>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -343,73 +345,240 @@ namespace {
     QOpenGLBuffer *s_instCircleDataVbo = nullptr;
     QOpenGLTexture *s_bikeTex = nullptr;
     QOpenGLTexture *s_walkerTex = nullptr;
-}
 
-void
-GLUtil::setMarkerSettings(MarkerType type, float sizeScale)
-{
-    s_markerLoaded = true;
-    s_markerType = type;
-    s_markerSizeScale = qBound(0.4f, sizeScale, 5.0f);
-}
+    bool s_waypointSettingsLoaded = false;
+    GLUtil::WaypointMarkerType s_waypointType = GLUtil::WaypointMarkerType::Seedling;
+    float s_waypointSizeScale = 1.0f;
+    bool s_waypointSyncToPlayback = true;
+    bool s_waypointFadeWithComet = false;
 
-GLUtil::MarkerType
-GLUtil::markerType()
-{
-    ensureMarkerSettingsLoaded();
-    return s_markerType;
-}
+    bool s_inWaypointBatch = false;
+    MapPoint s_wptBatchW2C(0., 0.);
+    QMatrix4x4 s_wptBatchProj;
+    std::vector<CircleInstanceData> s_waypointInstances;
+    QOpenGLTexture *s_waypointTextures[7] = {
+        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr
+    };
 
-float
-GLUtil::markerSizeScale()
-{
-    ensureMarkerSettingsLoaded();
-    return s_markerSizeScale;
-}
+    void ensureWaypointSettingsLoaded()
+    {
+        if (s_waypointSettingsLoaded)
+            return;
+        s_waypointSettingsLoaded = true;
+        QSettings qs;
+        s_waypointType = static_cast<GLUtil::WaypointMarkerType>(
+            qs.value("waypoints/type", int(GLUtil::WaypointMarkerType::Seedling)).toInt());
+        s_waypointSizeScale = qBound(0.4f, qs.value("waypoints/sizeScale", 1.0f).toFloat(), 5.0f);
+        s_waypointSyncToPlayback = qs.value("waypoints/syncToPlayback", true).toBool();
+        s_waypointFadeWithComet = qs.value("waypoints/fadeWithComet", false).toBool();
+    }
 
-void
-GLUtil::beginCircleBatch(const ViewCtx &viewCtx)
-{
-    ensureMarkerSettingsLoaded();
-    s_inCircleBatch = true;
-    s_batchW2C = viewCtx.getWorldToCamera();
-    s_batchProj = viewCtx.getProjection();
-    s_circleInstances.clear();
-}
+    void drawFallbackWaypointVector(QPainter &p, GLUtil::WaypointMarkerType type)
+    {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        switch (type) {
+        case GLUtil::WaypointMarkerType::Bouquet: {
+            // Simple floral cluster fallback
+            p.setPen(QPen(QColor("#15803D"), 7.0, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(64, 68), QPointF(64, 108));
+            p.drawLine(QPointF(50, 62), QPointF(64, 96));
+            p.drawLine(QPointF(78, 62), QPointF(64, 96));
+            const QPointF petals[] = { {44, 44}, {84, 44}, {64, 32}, {52, 60}, {76, 60} };
+            const QColor cols[] = { QColor("#F43F5E"), QColor("#EC4899"), QColor("#FACC15"),
+                                    QColor("#A855F7"), QColor("#FB923C") };
+            for (int i = 0; i < 5; ++i) {
+                p.setPen(QPen(QColor("#0F172A"), 3.0));
+                p.setBrush(cols[i]);
+                p.drawEllipse(petals[i], 14.0, 14.0);
+            }
+            break;
+        }
+        case GLUtil::WaypointMarkerType::Footprints: {
+            p.setPen(QPen(QColor("#F8FAFC"), 3.5));
+            p.setBrush(QColor("#334155"));
+            p.drawEllipse(QPointF(44, 52), 14.0, 22.0);
+            p.drawEllipse(QPointF(46, 86), 11.0, 12.0);
+            p.drawEllipse(QPointF(84, 66), 14.0, 22.0);
+            p.drawEllipse(QPointF(82, 100), 11.0, 12.0);
+            break;
+        }
+        case GLUtil::WaypointMarkerType::Seedling: {
+            p.setPen(QPen(QColor("#15803D"), 7.0, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(64, 106), QPointF(64, 54));
+            p.setPen(QPen(QColor("#0F172A"), 3.0));
+            p.setBrush(QColor("#4ADE80"));
+            QPainterPath leftLeaf;
+            leftLeaf.moveTo(64, 66);
+            leftLeaf.quadTo(26, 56, 26, 28);
+            leftLeaf.quadTo(56, 32, 64, 66);
+            p.drawPath(leftLeaf);
+            QPainterPath rightLeaf;
+            rightLeaf.moveTo(64, 60);
+            rightLeaf.quadTo(102, 48, 102, 22);
+            rightLeaf.quadTo(72, 26, 64, 60);
+            p.drawPath(rightLeaf);
+            break;
+        }
+        case GLUtil::WaypointMarkerType::Pin: {
+            p.setPen(QPen(QColor("#0F172A"), 3.5));
+            p.setBrush(QColor("#EF4444"));
+            p.drawEllipse(QPointF(64, 42), 24.0, 24.0);
+            p.setPen(QPen(QColor("#E2E8F0"), 7.0, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(64, 66), QPointF(64, 110));
+            break;
+        }
+        case GLUtil::WaypointMarkerType::Star: {
+            QPainterPath star;
+            for (int i = 0; i < 10; ++i) {
+                double a = -M_PI * 0.5 + i * M_PI / 5.0;
+                double r = (i % 2 == 0) ? 44.0 : 20.0;
+                QPointF pt(64.0 + r * std::cos(a), 64.0 + r * std::sin(a));
+                if (i == 0) star.moveTo(pt); else star.lineTo(pt);
+            }
+            star.closeSubpath();
+            p.setPen(QPen(QColor("#78350F"), 3.5));
+            p.setBrush(QColor("#FACC15"));
+            p.drawPath(star);
+            break;
+        }
+        case GLUtil::WaypointMarkerType::Camera: {
+            p.setPen(QPen(QColor("#F8FAFC"), 3.5));
+            p.setBrush(QColor("#334155"));
+            p.drawRoundedRect(QRectF(22, 40, 84, 58), 10, 10);
+            p.setBrush(QColor("#38BDF8"));
+            p.drawEllipse(QPointF(64, 69), 18.0, 18.0);
+            break;
+        }
+        case GLUtil::WaypointMarkerType::Butterfly:
+        default: {
+            p.setPen(QPen(QColor("#0F172A"), 3.0));
+            p.setBrush(QColor("#38BDF8"));
+            p.drawEllipse(QPointF(42, 48), 22.0, 18.0);
+            p.drawEllipse(QPointF(86, 48), 22.0, 18.0);
+            p.setBrush(QColor("#818CF8"));
+            p.drawEllipse(QPointF(46, 78), 16.0, 15.0);
+            p.drawEllipse(QPointF(82, 78), 16.0, 15.0);
+            p.setPen(QPen(QColor("#0F172A"), 7.0, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(64, 34), QPointF(64, 92));
+            break;
+        }
+        }
+    }
 
-bool
-GLUtil::inCircleBatch()
-{
-    return s_inCircleBatch;
-}
+    QOpenGLTexture* createWaypointEmojiTexture(GLUtil::WaypointMarkerType type)
+    {
+        QString emoji;
+        switch (type) {
+        case GLUtil::WaypointMarkerType::Seedling:   emoji = QString::fromUtf8("\xF0\x9F\x8C\xB1"); break; // 🌱
+        case GLUtil::WaypointMarkerType::Bouquet:    emoji = QString::fromUtf8("\xF0\x9F\x92\x90"); break; // 💐
+        case GLUtil::WaypointMarkerType::Footprints: emoji = QString::fromUtf8("\xF0\x9F\x91\xA3"); break; // 👣
+        case GLUtil::WaypointMarkerType::Butterfly:  emoji = QString::fromUtf8("\xF0\x9F\xA6\x8B"); break; // 🦋
+        case GLUtil::WaypointMarkerType::Camera:     emoji = QString::fromUtf8("\xF0\x9F\x93\xB7"); break; // 📷
+        case GLUtil::WaypointMarkerType::Pin:        emoji = QString::fromUtf8("\xF0\x9F\x93\x8D"); break; // 📍
+        case GLUtil::WaypointMarkerType::Star:       emoji = QString::fromUtf8("\xE2\xAD\x90");     break; // ⭐
+        default: return nullptr;
+        }
 
-void
-GLUtil::queueCircle(double worldX, double worldY, float radius,
-                    const QVector4D &color, float dirX)
-{
-    if (!s_inCircleBatch || s_markerType == MarkerType::None)
-        return;
-    CircleInstanceData d;
-    d.x = float(s_batchW2C.x + worldX);
-    d.y = float(s_batchW2C.y + worldY);
-    d.radius = radius;
-    d.dirX = (dirX < 0.0f) ? -1.0f : 1.0f;
-    d.r = color.x();
-    d.g = color.y();
-    d.b = color.z();
-    d.a = color.w();
-    s_circleInstances.push_back(d);
-}
+        // Render colour emoji natively via Apple Color Emoji into ARGB32_Premultiplied
+        QImage canvas(192, 192, QImage::Format_ARGB32_Premultiplied);
+        canvas.fill(Qt::transparent);
+        {
+            QPainter p(&canvas);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::TextAntialiasing, true);
+            QFont f(QStringLiteral("Apple Color Emoji"));
+            f.setPixelSize(112);
+            p.setFont(f);
+            p.setPen(Qt::white);
+            p.drawText(QRect(0, 0, 192, 192), Qt::AlignCenter, emoji);
+        }
 
-void
-GLUtil::endCircleBatch()
-{
-    s_inCircleBatch = false;
-    if (s_markerType == MarkerType::None || s_circleInstances.empty())
-        return;
+        int minX = canvas.width(), maxX = -1;
+        int minY = canvas.height(), maxY = -1;
+        for (int y = 0; y < canvas.height(); ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb*>(canvas.constScanLine(y));
+            for (int x = 0; x < canvas.width(); ++x) {
+                if (qAlpha(line[x]) > 10) {
+                    minX = std::min(minX, x);
+                    maxX = std::max(maxX, x);
+                    minY = std::min(minY, y);
+                    maxY = std::max(maxY, y);
+                }
+            }
+        }
 
-    QOpenGLFunctions_4_1_Core *f = GLUtil::gl();
-    if (!s_instCircleShader) {
+        QImage finalImg(128, 128, QImage::Format_ARGB32_Premultiplied);
+        finalImg.fill(Qt::transparent);
+
+        if (minX <= maxX && minY <= maxY) {
+            QImage cropped = canvas.copy(minX, minY, maxX - minX + 1, maxY - minY + 1);
+            QImage scaled = cropped.scaled(104, 104, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            int drawX = (128 - scaled.width()) / 2;
+            int drawY = (128 - scaled.height()) / 2;
+
+            // Subtle light contour halo (keeps dark glyphs like 👣 visible on dark aerial maps)
+            QImage lightHalo(scaled.size(), QImage::Format_ARGB32_Premultiplied);
+            lightHalo.fill(Qt::transparent);
+            {
+                QPainter lp(&lightHalo);
+                lp.drawImage(0, 0, scaled);
+                lp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                lp.fillRect(lightHalo.rect(), QColor(255, 255, 255, 190));
+            }
+
+            // Subtle dark drop shadow (keeps bright glyphs crisp on light/white maps)
+            QImage darkShadow(scaled.size(), QImage::Format_ARGB32_Premultiplied);
+            darkShadow.fill(Qt::transparent);
+            {
+                QPainter dp(&darkShadow);
+                dp.drawImage(0, 0, scaled);
+                dp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                dp.fillRect(darkShadow.rect(), QColor(0, 0, 0, 175));
+            }
+
+            QPainter fp(&finalImg);
+            fp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            fp.setOpacity(0.18);
+            fp.drawImage(drawX - 2, drawY, lightHalo);
+            fp.drawImage(drawX + 2, drawY, lightHalo);
+            fp.drawImage(drawX, drawY - 2, lightHalo);
+            fp.drawImage(drawX, drawY + 2, lightHalo);
+
+            fp.setOpacity(0.26);
+            fp.drawImage(drawX, drawY + 3, darkShadow);
+
+            fp.setOpacity(1.0);
+            fp.drawImage(drawX, drawY, scaled);
+            fp.end();
+        } else {
+            QPainter fp(&finalImg);
+            drawFallbackWaypointVector(fp, type);
+            fp.end();
+        }
+
+        QImage rgba = finalImg.convertToFormat(QImage::Format_RGBA8888);
+        QOpenGLTexture *tex = new QOpenGLTexture(rgba, QOpenGLTexture::GenerateMipMaps);
+        tex->setMinMagFilters(QOpenGLTexture::LinearMipMapLinear, QOpenGLTexture::Linear);
+        tex->setWrapMode(QOpenGLTexture::ClampToEdge);
+        return tex;
+    }
+
+    QOpenGLTexture* getWaypointTexture(GLUtil::WaypointMarkerType type)
+    {
+        int idx = int(type);
+        if (idx < 0 || idx >= 7)
+            return nullptr;
+        if (!s_waypointTextures[idx])
+            s_waypointTextures[idx] = createWaypointEmojiTexture(type);
+        return s_waypointTextures[idx];
+    }
+
+    void ensureInstancedCirclePipeline()
+    {
+        if (s_instCircleShader)
+            return;
+
+        QOpenGLFunctions_4_1_Core *f = GLUtil::gl();
         static const char *vertSrc =
             "#version 410 core\n"
             "layout(location = 0) in vec2 aQuad;\n"
@@ -453,7 +622,7 @@ GLUtil::endCircleBatch()
             "        float alpha = vColor.a * (1.0 - smoothstep(0.88, 1.0, d));\n"
             "        fragColor = vec4(rgb, alpha);\n"
             "    } else if (uMarkerType == 3 || uMarkerType == 4) {\n"
-            "        // Sprite avatar (Union Flow Bike or Walker)\n"
+            "        // Sprite avatar (Union Flow Bike, Walker, or Waypoint Emoji)\n"
             "        float u = 0.5 + 0.5 * vLocal.x;\n"
             "        if (vDirX < 0.0) u = 1.0 - u;\n"
             "        float v = 0.5 - 0.5 * vLocal.y;\n"
@@ -521,6 +690,73 @@ GLUtil::endCircleBatch()
         s_bikeTex = createUnionFlowBikeTexture();
         s_walkerTex = createWalkerTexture();
     }
+}
+
+void
+GLUtil::setMarkerSettings(MarkerType type, float sizeScale)
+{
+    s_markerLoaded = true;
+    s_markerType = type;
+    s_markerSizeScale = qBound(0.4f, sizeScale, 5.0f);
+}
+
+GLUtil::MarkerType
+GLUtil::markerType()
+{
+    ensureMarkerSettingsLoaded();
+    return s_markerType;
+}
+
+float
+GLUtil::markerSizeScale()
+{
+    ensureMarkerSettingsLoaded();
+    return s_markerSizeScale;
+}
+
+void
+GLUtil::beginCircleBatch(const ViewCtx &viewCtx)
+{
+    ensureMarkerSettingsLoaded();
+    s_inCircleBatch = true;
+    s_batchW2C = viewCtx.getWorldToCamera();
+    s_batchProj = viewCtx.getProjection();
+    s_circleInstances.clear();
+}
+
+bool
+GLUtil::inCircleBatch()
+{
+    return s_inCircleBatch;
+}
+
+void
+GLUtil::queueCircle(double worldX, double worldY, float radius,
+                    const QVector4D &color, float dirX)
+{
+    if (!s_inCircleBatch || s_markerType == MarkerType::None)
+        return;
+    CircleInstanceData d;
+    d.x = float(s_batchW2C.x + worldX);
+    d.y = float(s_batchW2C.y + worldY);
+    d.radius = radius;
+    d.dirX = (dirX < 0.0f) ? -1.0f : 1.0f;
+    d.r = color.x();
+    d.g = color.y();
+    d.b = color.z();
+    d.a = color.w();
+    s_circleInstances.push_back(d);
+}
+
+void
+GLUtil::endCircleBatch()
+{
+    s_inCircleBatch = false;
+    if (s_markerType == MarkerType::None || s_circleInstances.empty())
+        return;
+
+    ensureInstancedCirclePipeline();
+    QOpenGLFunctions_4_1_Core *f = GLUtil::gl();
 
     float baseSpriteBoost = (s_markerType == MarkerType::UnionFlowBike ||
                              s_markerType == MarkerType::Walker) ? 2.8f : 1.0f;
@@ -553,4 +789,118 @@ GLUtil::endCircleBatch()
         s_bikeTex->release();
     else if (s_markerType == MarkerType::Walker && s_walkerTex)
         s_walkerTex->release();
+}
+
+void
+GLUtil::setWaypointMarkerSettings(WaypointMarkerType type, float sizeScale,
+                                  bool syncToPlayback, bool fadeWithComet)
+{
+    s_waypointSettingsLoaded = true;
+    s_waypointType = type;
+    s_waypointSizeScale = qBound(0.4f, sizeScale, 5.0f);
+    s_waypointSyncToPlayback = syncToPlayback;
+    s_waypointFadeWithComet = fadeWithComet;
+}
+
+GLUtil::WaypointMarkerType
+GLUtil::waypointMarkerType()
+{
+    ensureWaypointSettingsLoaded();
+    return s_waypointType;
+}
+
+float
+GLUtil::waypointSizeScale()
+{
+    ensureWaypointSettingsLoaded();
+    return s_waypointSizeScale;
+}
+
+bool
+GLUtil::waypointSyncToPlayback()
+{
+    ensureWaypointSettingsLoaded();
+    return s_waypointSyncToPlayback;
+}
+
+bool
+GLUtil::waypointFadeWithComet()
+{
+    ensureWaypointSettingsLoaded();
+    return s_waypointFadeWithComet;
+}
+
+void
+GLUtil::beginWaypointBatch(const ViewCtx &viewCtx)
+{
+    ensureWaypointSettingsLoaded();
+    s_inWaypointBatch = true;
+    s_wptBatchW2C = viewCtx.getWorldToCamera();
+    s_wptBatchProj = viewCtx.getProjection();
+    s_waypointInstances.clear();
+}
+
+bool
+GLUtil::inWaypointBatch()
+{
+    return s_inWaypointBatch;
+}
+
+void
+GLUtil::queueWaypoint(double worldX, double worldY, float radius,
+                      const QVector4D &color)
+{
+    if (!s_inWaypointBatch || s_waypointType == WaypointMarkerType::None)
+        return;
+    CircleInstanceData d;
+    d.x = float(s_wptBatchW2C.x + worldX);
+    d.y = float(s_wptBatchW2C.y + worldY);
+    d.radius = radius;
+    d.dirX = 1.0f;
+    d.r = color.x();
+    d.g = color.y();
+    d.b = color.z();
+    d.a = color.w();
+    s_waypointInstances.push_back(d);
+}
+
+void
+GLUtil::endWaypointBatch()
+{
+    s_inWaypointBatch = false;
+    if (s_waypointType == WaypointMarkerType::None || s_waypointInstances.empty())
+        return;
+
+    ensureInstancedCirclePipeline();
+    QOpenGLFunctions_4_1_Core *f = GLUtil::gl();
+
+    bool isDot = (s_waypointType == WaypointMarkerType::ClassicDot);
+    QOpenGLTexture *tex = isDot ? nullptr : getWaypointTexture(s_waypointType);
+    int shaderMarkerMode = isDot ? 0 : 3;
+    float baseSpriteBoost = isDot ? 1.0f : 1.95f;
+
+    f->glEnable(GL_BLEND);
+    f->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    if (tex)
+        tex->bind(0);
+
+    s_instCircleShader->bind();
+    s_instCircleShader->setUniformValue("uProj", s_wptBatchProj);
+    s_instCircleShader->setUniformValue("uSizeScale", s_waypointSizeScale * baseSpriteBoost);
+    s_instCircleShader->setUniformValue("uMarkerType", shaderMarkerMode);
+    s_instCircleShader->setUniformValue("uSpriteTex", 0);
+
+    s_instCircleVao->bind();
+    s_instCircleDataVbo->bind();
+    s_instCircleDataVbo->allocate(
+        s_waypointInstances.data(),
+        int(s_waypointInstances.size() * sizeof(CircleInstanceData)));
+    f->glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4,
+                             GLsizei(s_waypointInstances.size()));
+    s_instCircleVao->release();
+    s_instCircleShader->release();
+
+    if (tex)
+        tex->release();
 }

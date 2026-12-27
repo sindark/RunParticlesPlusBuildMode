@@ -92,7 +92,7 @@ class OsmTileSource : public QObject
     };
 
     const QByteArray DEFAULT_USER_AGENT =
-        "RunParticlesPlus/1.0 (+https://github.com/sindark/RunParticlesPlus)";
+        "RunParticlesPlus/1.0 (+https://github.com/sindark/RunParticlesPlusBuildMode)";
 
     typedef std::shared_ptr<OsmTile> OsmTileRef;
 

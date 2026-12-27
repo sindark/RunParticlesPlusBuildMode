@@ -2,6 +2,8 @@
 
 **RunParticlesPlus** is an Apple Silicon / macOS-friendly fork of Doug Letterman's open-source C++, Qt 6, and OpenGL GPS track animator, [`dal/RunParticles`](https://github.com/dal/RunParticles).
 
+Active development takes place in [**`sindark/RunParticlesPlusBuildMode`**](https://github.com/sindark/RunParticlesPlusBuildMode) using Google AI Studio Build mode (continuing from the earlier `sindark/RunParticlesPlus` repository).
+
 It is designed to load and smoothly animate large personal GPS archives (thousands of `.gpx` and `.fit` tracks) in real time for exploration and screen-captured visualisations, with selectable web basemaps, analytical track colouring, 24-hour time-of-day playback, comet-tail fading trails, dynamic view-area percentiles, dynamic zoom-out track following, a live draggable in-map legend, GPS gap filtering, and customisable markers.
 
 ---
@@ -58,15 +60,12 @@ It is designed to load and smoothly animate large personal GPS archives (thousan
 - **Merged Line Batch:** Visible unselected tracks are merged into a single `GL_TRIANGLES` buffer sorted by `timeStart` and extruded in a vertex shader (avoiding Apple M1's slow Geometry Shader emulation), with smooth per-fragment clipping at `uTimeSeconds` right behind each moving particle.
 - **Instanced Marker Batch:** All active particle markers render in a single `glDrawArraysInstanced` draw call, keeping animation fluid even with 2,358+ simultaneous tracks.
 
-### 8. Customisable Markers (`Markers` menu)
-- Marker styles:
-  - `Classic Dot (With Rim)`
-  - `Soft Glowing Spark`
-  - `Diamond`
-  - `Union Flow Dutch Bike (Cobalt Blue)` — custom 128×128 `QPainter` sprite featuring a step-through cobalt frame, silver front rack, and orange rear pannier that flips horizontally with travel direction
-  - `Walker`
-  - `None (Trails Only)`
-- Adjustable `Marker Size` (`0.7x–3.0x`).
+### 8. Customisable Track Markers & Waypoint Markers (`Track Markers` & `Waypoint Markers` menus)
+- **Track Markers:**
+  - `Classic Dot (With Rim)`, `Soft Glowing Spark`, `Diamond`, `Union Flow Dutch Bike (Cobalt Blue)` (custom 128×128 sprite flipping with travel direction), `Walker`, and `None (Trails Only)`, with adjustable `Marker Size` (`0.7x–3.0x`).
+- **Waypoint Markers:**
+  - Parses GPX `<wpt>` waypoints (both embedded inside walk/ride GPX files and in standalone waypoint-only GPX files) and reveals them at the exact moment the path that laid them down reaches each point (including 24-Hour Clock Mode and optional comet-tail fade).
+  - Emoji and geometric styles: `🌱 Seedling`, `💐 Bouquet`, `👣 Footprints`, `🦋 Butterfly`, `📷 Camera`, `📍 Map Pin`, `⭐ Star`, `Classic Dot (Track-Coloured)`, and `None (Hide Waypoints)`, with adjustable `Waypoint Marker Size` (`0.7x–3.0x`).
 
 ### 9. Framing & Window Management
 - Default startup view centred on Toronto from the Lakeshore to the Beltline Trail, plus `View → Centre on Toronto`.
@@ -76,7 +75,7 @@ It is designed to load and smoothly animate large personal GPS archives (thousan
 
 ## Running on macOS (Prebuilt via GitHub Actions)
 
-1. Open the **Actions** tab in this repository and select the latest successful **Build macOS** workflow run.
+1. Open the **Actions** tab in [`sindark/RunParticlesPlusBuildMode`](https://github.com/sindark/RunParticlesPlusBuildMode) and select the latest successful **Build macOS** workflow run.
 2. Download the **`RunParticlesPlus-macOS.zip`** artifact and unzip it to extract `RunParticlesPlus.app`.
 3. On first launch, if macOS Gatekeeper warns about an ad-hoc signed app, **Control-click (or right-click)** `RunParticlesPlus.app` and choose **Open**.
 

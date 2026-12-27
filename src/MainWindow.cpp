@@ -108,7 +108,7 @@ static void arrangeWindowsNonOverlapping(QWidget *glWidget,
 
 static void setupMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, QObject *parent)
 {
-    QMenu *markerMenu = menuBar->addMenu("Markers");
+    QMenu *markerMenu = menuBar->addMenu("Track Markers");
     QActionGroup *typeGroup = new QActionGroup(parent);
     typeGroup->setExclusive(true);
 
@@ -181,6 +181,137 @@ static void setupMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, QObject *par
         GLUtil::setMarkerSettings(GLUtil::markerType(), s);
         glWidget->update();
     });
+}
+
+static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, QObject *parent)
+{
+    QMenu *wptMenu = menuBar->addMenu("Waypoint Markers");
+    wptMenu->setToolTipsVisible(true);
+
+    QActionGroup *typeGroup = new QActionGroup(parent);
+    typeGroup->setExclusive(true);
+
+    GLUtil::WaypointMarkerType currentType = GLUtil::waypointMarkerType();
+    float currentScale = GLUtil::waypointSizeScale();
+    bool currentSync = GLUtil::waypointSyncToPlayback();
+    bool currentFade = GLUtil::waypointFadeWithComet();
+
+    struct WaypointItem { GLUtil::WaypointMarkerType type; QString label; };
+    const WaypointItem items[] = {
+        { GLUtil::WaypointMarkerType::Seedling,   QString::fromUtf8("\xF0\x9F\x8C\xB1 Seedling") },
+        { GLUtil::WaypointMarkerType::Bouquet,    QString::fromUtf8("\xF0\x9F\x92\x90 Bouquet") },
+        { GLUtil::WaypointMarkerType::Footprints, QString::fromUtf8("\xF0\x9F\x91\xA3 Footprints") },
+        { GLUtil::WaypointMarkerType::Butterfly,  QString::fromUtf8("\xF0\x9F\xA6\x8B Butterfly") },
+        { GLUtil::WaypointMarkerType::Camera,     QString::fromUtf8("\xF0\x9F\x93\xB7 Camera") },
+        { GLUtil::WaypointMarkerType::Pin,        QString::fromUtf8("\xF0\x9F\x93\x8D Map Pin") },
+        { GLUtil::WaypointMarkerType::Star,       QString::fromUtf8("\xE2\xAD\x90 Star") },
+        { GLUtil::WaypointMarkerType::ClassicDot, QString("Classic Dot (Track-Coloured)") },
+        { GLUtil::WaypointMarkerType::None,       QString("None (Hide Waypoints)") }
+    };
+    for (const auto &item : items) {
+        QAction *act = new QAction(item.label, parent);
+        act->setCheckable(true);
+        act->setData(int(item.type));
+        if (currentType == item.type)
+            act->setChecked(true);
+        typeGroup->addAction(act);
+        wptMenu->addAction(act);
+    }
+    QObject::connect(typeGroup, &QActionGroup::triggered, parent, [glWidget](QAction *act) {
+        if (!act)
+            return;
+        GLUtil::WaypointMarkerType t =
+            static_cast<GLUtil::WaypointMarkerType>(act->data().toInt());
+        QSettings().setValue("waypoints/type", int(t));
+        GLUtil::setWaypointMarkerSettings(t,
+                                          GLUtil::waypointSizeScale(),
+                                          GLUtil::waypointSyncToPlayback(),
+                                          GLUtil::waypointFadeWithComet());
+        glWidget->update();
+    });
+
+    wptMenu->addSeparator();
+    QMenu *sizeMenu = wptMenu->addMenu("Waypoint Marker Size");
+    QActionGroup *sizeGroup = new QActionGroup(parent);
+    sizeGroup->setExclusive(true);
+
+    struct SizeItem { float scale; const char *label; };
+    const SizeItem sizes[] = {
+        { 0.7f, "Small (0.7x)" },
+        { 1.0f, "Normal (1.0x)" },
+        { 1.5f, "Medium-Large (1.5x)" },
+        { 2.2f, "Large (2.2x)" },
+        { 3.0f, "Extra Large (3.0x)" }
+    };
+    int closestIdx = 1;
+    float bestDiff = 100.0f;
+    for (int i = 0; i < 5; ++i) {
+        float diff = qAbs(sizes[i].scale - currentScale);
+        if (diff < bestDiff) {
+            bestDiff = diff;
+            closestIdx = i;
+        }
+    }
+    for (int i = 0; i < 5; ++i) {
+        QAction *act = new QAction(sizes[i].label, parent);
+        act->setCheckable(true);
+        act->setData(sizes[i].scale);
+        if (i == closestIdx)
+            act->setChecked(true);
+        sizeGroup->addAction(act);
+        sizeMenu->addAction(act);
+    }
+    QObject::connect(sizeGroup, &QActionGroup::triggered, parent, [glWidget](QAction *act) {
+        if (!act)
+            return;
+        float s = act->data().toFloat();
+        QSettings().setValue("waypoints/sizeScale", s);
+        GLUtil::setWaypointMarkerSettings(GLUtil::waypointMarkerType(),
+                                          s,
+                                          GLUtil::waypointSyncToPlayback(),
+                                          GLUtil::waypointFadeWithComet());
+        glWidget->update();
+    });
+
+    wptMenu->addSeparator();
+    QAction *syncAct = new QAction("Appear When Path Passes (Sync to Playback)", parent);
+    syncAct->setCheckable(true);
+    syncAct->setChecked(currentSync);
+    syncAct->setToolTip(
+        "Reveal each waypoint at the moment the path that laid it down reaches that point "
+        "(or at its local clock time in 24-Hour Mode). Uncheck to show all waypoints from the start.");
+    QObject::connect(syncAct, &QAction::toggled, parent, [glWidget](bool enabled) {
+        QSettings().setValue("waypoints/syncToPlayback", enabled);
+        GLUtil::setWaypointMarkerSettings(GLUtil::waypointMarkerType(),
+                                          GLUtil::waypointSizeScale(),
+                                          enabled,
+                                          GLUtil::waypointFadeWithComet());
+        glWidget->update();
+    });
+    wptMenu->addAction(syncAct);
+
+    QAction *fadeAct = new QAction("Fade Waypoints with Comet-Tail Trails", parent);
+    fadeAct->setCheckable(true);
+    fadeAct->setChecked(currentFade);
+    fadeAct->setToolTip(
+        "When Comet-Tail / Fading Wake Trails is active, fade waypoints out with the wake "
+        "instead of keeping them pinned on the map.");
+    QObject::connect(fadeAct, &QAction::toggled, parent, [glWidget](bool enabled) {
+        QSettings().setValue("waypoints/fadeWithComet", enabled);
+        GLUtil::setWaypointMarkerSettings(GLUtil::waypointMarkerType(),
+                                          GLUtil::waypointSizeScale(),
+                                          GLUtil::waypointSyncToPlayback(),
+                                          enabled);
+        glWidget->update();
+    });
+    wptMenu->addAction(fadeAct);
+
+    wptMenu->addSeparator();
+    QAction *statusAct = new QAction("No waypoints in loaded files", parent);
+    statusAct->setEnabled(false);
+    wptMenu->addAction(statusAct);
+
+    return statusAct;
 }
 
 class FinishedBadgeFilter : public QObject
@@ -714,6 +845,7 @@ MainWindow::MainWindow(QWidget * parent,
     _gapFilterAction(nullptr),
     _breakSegmentAction(nullptr),
     _setGapThresholdAction(nullptr),
+    _waypointCountStatusAction(nullptr),
     _basemapProviderGroup(nullptr),
     _basemapBrightnessGroup(nullptr),
     _colourModeGroup(nullptr),
@@ -1026,10 +1158,11 @@ MainWindow::MainWindow(QWidget * parent,
     connect(_centreOnTorontoAction, &QAction::triggered,
             this, &MainWindow::slotCentreOnToronto);
 
-    /* Basemap, Track Colouring, and Markers menus */
+    /* Basemap, Track Colouring, Track Markers, and Waypoint Markers menus */
     _setupBasemapMenu();
     _setupTrackColouringMenu();
     setupMarkersMenu(_menuBar, _glWidget, this);
+    _waypointCountStatusAction = setupWaypointMarkersMenu(_menuBar, _glWidget, this);
 
     /* Window menu */
     QMenu *_windowMenu = _menuBar->addMenu("Window");
@@ -2040,10 +2173,35 @@ void
 MainWindow::slotReapplyTrackColouring()
 {
     QList<TrackLayerPtr> trackLayers;
+    int totalWaypoints = 0;
+    int tracksWithWaypoints = 0;
     for (const LayerPtr &layer : _glWidget->getMap()->getLayers()) {
         TrackLayerPtr trk = std::dynamic_pointer_cast<TrackLayer>(layer);
-        if (trk)
+        if (trk) {
             trackLayers.append(trk);
+            int wc = trk->waypointCount();
+            if (wc > 0) {
+                totalWaypoints += wc;
+                ++tracksWithWaypoints;
+            }
+        }
+    }
+
+    for (const TrackLayerPtr &trk : trackLayers) {
+        if (trk->isWaypointOnly())
+            trk->matchStandaloneWaypointsToTracks(trackLayers);
+    }
+
+    if (_waypointCountStatusAction) {
+        if (totalWaypoints > 0) {
+            _waypointCountStatusAction->setText(
+                QString("Waypoints loaded: %1 (in %2 %3)")
+                    .arg(totalWaypoints)
+                    .arg(tracksWithWaypoints)
+                    .arg(tracksWithWaypoints == 1 ? "layer" : "layers"));
+        } else {
+            _waypointCountStatusAction->setText("No waypoints in loaded files");
+        }
     }
 
     MetricPercentiles emptyPct;
@@ -2669,6 +2827,8 @@ MainWindow::clearMap()
     _playbackWidget->setTimeSliderMaximum(_colourConfig.timeOfDayMode ? 86400 : 1800);
     _glWidget->update();
     _undoStack->clear();
+    if (_waypointCountStatusAction)
+        _waypointCountStatusAction->setText("No waypoints in loaded files");
     _updateLegendDialog();
 }
 

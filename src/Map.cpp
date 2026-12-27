@@ -287,6 +287,13 @@ Map::draw(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
                     s_batchShader->release();
                 }
             }
+        } else if (pass == TrackLayer::Pass_Waypoints) {
+            GLUtil::beginWaypointBatch(viewCtx);
+            for (const LayerPtr &layer : _layers) {
+                if (layer)
+                    layer->draw(pass, viewCtx, timeCtx);
+            }
+            GLUtil::endWaypointBatch();
         } else if (pass == TrackLayer::Pass_Particles) {
             GLUtil::beginCircleBatch(viewCtx);
             for (const LayerPtr &layer : _layers) {

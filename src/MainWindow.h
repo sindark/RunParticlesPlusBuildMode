@@ -203,6 +203,7 @@ protected:
     QAction *_gapFilterAction;
     QAction *_breakSegmentAction;
     QAction *_setGapThresholdAction;
+    QAction *_waypointCountStatusAction;
 
     QActionGroup *_basemapProviderGroup;
     QActionGroup *_basemapBrightnessGroup;

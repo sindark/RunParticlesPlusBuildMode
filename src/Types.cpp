@@ -8,7 +8,7 @@
 
 #include "Types.h"
 
-quint16 const Track::classVersion = 1;
+quint16 const Track::classVersion = 2;
 
 QDataStream& operator<<(QDataStream &stream, const LonLat& point)
 {
@@ -36,9 +36,24 @@ QDataStream& operator>>(QDataStream &stream, TrackPoint& point)
     return stream;
 }
 
+QDataStream& operator<<(QDataStream &stream, const Waypoint& wpt)
+{
+    stream << wpt.pos << wpt.time << wpt.hasTime << wpt.ele << wpt.hasEle
+           << wpt.name << wpt.symbol;
+    return stream;
+}
+
+QDataStream& operator>>(QDataStream &stream, Waypoint& wpt)
+{
+    stream >> wpt.pos >> wpt.time >> wpt.hasTime >> wpt.ele >> wpt.hasEle
+           >> wpt.name >> wpt.symbol;
+    return stream;
+}
+
 QDataStream& operator<<(QDataStream &stream, const Track& track)
 {
-    stream << Track::classVersion << track.name << track.sport << track.points;
+    stream << Track::classVersion << track.name << track.sport << track.points
+           << track.waypoints;
     return stream;
 }
 
@@ -50,6 +65,8 @@ QDataStream& operator>>(QDataStream &stream, Track& track)
     stream >> track.name;
     stream >> track.sport;
     stream >> track.points;
+    if (thisClassVersion >= 2)
+        stream >> track.waypoints;
     return stream;
 }
 

@@ -65,6 +65,19 @@ struct TrackPoint
     bool segmentBreak;
 };
 
+struct Waypoint
+{
+    Waypoint() : time(0), hasTime(false), ele(0.0), hasEle(false) {}
+
+    LonLat pos;
+    qint64 time;
+    bool hasTime;
+    double ele;
+    bool hasEle;
+    QString name;
+    QString symbol;
+};
+
 struct Track
 {
     static const quint16 classVersion;
@@ -75,6 +88,7 @@ struct Track
     QString sport;
     QString sourceFilePath;
     QList<TrackPoint> points;
+    QList<Waypoint> waypoints;
 };
 
 struct PathPoint
@@ -113,6 +127,8 @@ QDataStream &operator<<(QDataStream &out, const Vec4f &vec);
 QDataStream &operator>>(QDataStream &in, Vec4f &vec);
 QDataStream &operator<<(QDataStream &out, const TrackPoint &point);
 QDataStream &operator>>(QDataStream &in, TrackPoint &point);
+QDataStream &operator<<(QDataStream &out, const Waypoint &wpt);
+QDataStream &operator>>(QDataStream &in, Waypoint &wpt);
 QDataStream &operator<<(QDataStream &out, const Track &track);
 QDataStream &operator>>(QDataStream &in, Track &track);
 

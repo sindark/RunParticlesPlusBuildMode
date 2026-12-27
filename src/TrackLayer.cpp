@@ -87,6 +87,19 @@ TrackLayer::TrackLayer(Track *track) : Layer(),
     _whiteBg(QSettings().value("tiles/providerId", "osm_dark").toString() == "none_white")
 {
     _timeOfDayMode = _colourConfig.timeOfDayMode;
+    bool initBounds = false;
+    auto expandLonLat = [&](const LonLat &pos) {
+        if (!initBounds) {
+            _lonLatBounds = BoundingBox(pos, pos);
+            initBounds = true;
+        } else {
+            _lonLatBounds.upperLeft.x = std::min(_lonLatBounds.upperLeft.x, pos.x);
+            _lonLatBounds.upperLeft.y = std::max(_lonLatBounds.upperLeft.y, pos.y);
+            _lonLatBounds.lowerRight.x = std::max(_lonLatBounds.lowerRight.x, pos.x);
+            _lonLatBounds.lowerRight.y = std::min(_lonLatBounds.lowerRight.y, pos.y);
+        }
+    };
+
     if (_track && !_track->points.isEmpty()) {
         _startTime = QDateTime::fromSecsSinceEpoch(_track->points.first().time);
         QTime localClock = _startTime.time();
@@ -96,18 +109,28 @@ TrackLayer::TrackLayer(Track *track) : Layer(),
         time_t span = _track->points.last().time - _track->points.first().time;
         _duration = (span > 0) ? (unsigned int)(span) : 0;
 
-        bool initBounds = false;
-        for (const TrackPoint &pt : _track->points) {
-            if (!initBounds) {
-                _lonLatBounds = BoundingBox(pt.pos, pt.pos);
-                initBounds = true;
-            } else {
-                _lonLatBounds.upperLeft.x = std::min(_lonLatBounds.upperLeft.x, pt.pos.x);
-                _lonLatBounds.upperLeft.y = std::max(_lonLatBounds.upperLeft.y, pt.pos.y);
-                _lonLatBounds.lowerRight.x = std::max(_lonLatBounds.lowerRight.x, pt.pos.x);
-                _lonLatBounds.lowerRight.y = std::min(_lonLatBounds.lowerRight.y, pt.pos.y);
+        for (const TrackPoint &pt : _track->points)
+            expandLonLat(pt.pos);
+    } else if (_track && !_track->waypoints.isEmpty()) {
+        qint64 earliest = std::numeric_limits<qint64>::max();
+        bool foundTime = false;
+        for (const Waypoint &wpt : _track->waypoints) {
+            if (wpt.hasTime && wpt.time < earliest) {
+                earliest = wpt.time;
+                foundTime = true;
             }
         }
+        if (foundTime) {
+            _startTime = QDateTime::fromSecsSinceEpoch(earliest);
+            QTime localClock = _startTime.time();
+            _timeOffsetSeconds = float(localClock.hour() * 3600 +
+                                       localClock.minute() * 60 +
+                                       localClock.second());
+        }
+    }
+    if (_track) {
+        for (const Waypoint &wpt : _track->waypoints)
+            expandLonLat(wpt.pos);
     }
     bumpBatchRevision();
 }
@@ -195,6 +218,7 @@ TrackLayer::passes() const
     PassMap passes;
     passes.insert(Pass_UnselectedPath);
     passes.insert(Pass_SelectedPath);
+    passes.insert(Pass_Waypoints);
     passes.insert(Pass_Particles);
     return passes;
 }
@@ -279,39 +303,21 @@ simplifyPreservingBreaks(const Path &input,
 void
 TrackLayer::project(const Projection &projection)
 {
-    if (!_track || _track->points.isEmpty()) {
-        _projected = true;
-        bumpBatchRevision();
-        return;
-    }
-
     _bounds = BoundingBox();
     bool boundsInitialized = false;
     _path_hi.clear();
     _path_md.clear();
     _path_lo.clear();
     _path_xlo.clear();
+    _projectedWaypoints.clear();
 
-    time_t startTime = _track->points.first().time;
-    _positionOffset = projection.toProjection(_track->points.first().pos);
-    MapPoint lastPt(std::numeric_limits<double>::infinity(),
-                    std::numeric_limits<double>::infinity());
+    if (!_track || (_track->points.isEmpty() && _track->waypoints.isEmpty())) {
+        _projected = true;
+        bumpBatchRevision();
+        return;
+    }
 
-    QVector<bool> hiBreakBefore;
-    bool pendingBreak = false;
-    const QList<TrackPoint> &pts = _track->points;
-    const int numPts = int(pts.size());
-    hiBreakBefore.reserve(numPts);
-
-    for (int i = 0; i < numPts; ++i) {
-        const TrackPoint &pt = pts[i];
-        if (i > 0) {
-            double stepM = TrackColourEngine::haversineMeters(pts[i - 1].pos, pt.pos);
-            if (pt.segmentBreak || stepM > 50.0)
-                pendingBreak = true;
-        }
-
-        MapPoint worldPt = projection.toProjection(pt.pos);
+    auto expandBounds = [&](const MapPoint &worldPt) {
         if (!boundsInitialized) {
             _bounds = BoundingBox(worldPt, worldPt);
             boundsInitialized = true;
@@ -321,23 +327,97 @@ TrackLayer::project(const Projection &projection)
             _bounds.lowerRight.x = std::max(_bounds.lowerRight.x, worldPt.x);
             _bounds.lowerRight.y = std::min(_bounds.lowerRight.y, worldPt.y);
         }
-        MapPoint relPt = worldPt - _positionOffset;
-        if (!pendingBreak && !_path_hi.isEmpty() && glm::length(relPt - lastPt) < 4.)
-            continue;
-        lastPt = relPt;
-        PathPoint newPt;
-        newPt.pos = relPt;
-        newPt.time = float(pt.time - startTime);
-        _path_hi.push_back(newPt);
-        hiBreakBefore.push_back((_path_hi.size() > 1) ? pendingBreak : false);
-        pendingBreak = false;
+    };
+
+    const QList<TrackPoint> &pts = _track->points;
+    const int numPts = int(pts.size());
+    qint64 startSec = 0;
+    qint64 endSec = 0;
+
+    if (numPts > 0) {
+        startSec = pts.first().time;
+        endSec = pts.last().time;
+        _positionOffset = projection.toProjection(pts.first().pos);
+        MapPoint lastPt(std::numeric_limits<double>::infinity(),
+                        std::numeric_limits<double>::infinity());
+
+        QVector<bool> hiBreakBefore;
+        bool pendingBreak = false;
+        hiBreakBefore.reserve(numPts);
+
+        for (int i = 0; i < numPts; ++i) {
+            const TrackPoint &pt = pts[i];
+            if (i > 0) {
+                double stepM = TrackColourEngine::haversineMeters(pts[i - 1].pos, pt.pos);
+                if (pt.segmentBreak || stepM > 50.0)
+                    pendingBreak = true;
+            }
+
+            MapPoint worldPt = projection.toProjection(pt.pos);
+            expandBounds(worldPt);
+            MapPoint relPt = worldPt - _positionOffset;
+            if (!pendingBreak && !_path_hi.isEmpty() && glm::length(relPt - lastPt) < 4.)
+                continue;
+            lastPt = relPt;
+            PathPoint newPt;
+            newPt.pos = relPt;
+            newPt.time = float(pt.time - startSec);
+            _path_hi.push_back(newPt);
+            hiBreakBefore.push_back((_path_hi.size() > 1) ? pendingBreak : false);
+            pendingBreak = false;
+        }
+
+        QVector<bool> mdBreaks;
+        QVector<bool> loBreaks;
+        _path_md = simplifyPreservingBreaks(_path_hi, hiBreakBefore, 16., &mdBreaks);
+        _path_lo = simplifyPreservingBreaks(_path_md, mdBreaks, 50., &loBreaks);
+        _path_xlo = simplifyPreservingBreaks(_path_lo, loBreaks, 200., nullptr);
+    } else if (!_track->waypoints.isEmpty()) {
+        _positionOffset = projection.toProjection(_track->waypoints.first().pos);
     }
 
-    QVector<bool> mdBreaks;
-    QVector<bool> loBreaks;
-    _path_md = simplifyPreservingBreaks(_path_hi, hiBreakBefore, 16., &mdBreaks);
-    _path_lo = simplifyPreservingBreaks(_path_md, mdBreaks, 50., &loBreaks);
-    _path_xlo = simplifyPreservingBreaks(_path_lo, loBreaks, 200., nullptr);
+    if (!_track->waypoints.isEmpty()) {
+        _projectedWaypoints.reserve(_track->waypoints.size());
+        const float durSec = float(std::max<qint64>(0, endSec - startSec));
+        for (const Waypoint &wpt : _track->waypoints) {
+            ProjectedWaypoint pw;
+            pw.worldPos = projection.toProjection(wpt.pos);
+            expandBounds(pw.worldPos);
+            pw.epochTime = wpt.time;
+            pw.hasTime = wpt.hasTime;
+            pw.hasMatchedTrackTime = false;
+            pw.matchedRelTime = 0.0f;
+            pw.localTodSeconds = 0.0f;
+            pw.name = wpt.name;
+
+            if (wpt.hasTime) {
+                QTime lt = QDateTime::fromSecsSinceEpoch(wpt.time).time();
+                pw.localTodSeconds = float(lt.hour() * 3600 + lt.minute() * 60 + lt.second());
+            }
+
+            if (numPts > 0) {
+                if (wpt.hasTime && wpt.time >= startSec - 300 && wpt.time <= endSec + 300) {
+                    pw.relTime = std::clamp(float(wpt.time - startSec), 0.0f, durSec);
+                } else {
+                    // Fallback: appear when the track passes closest to this waypoint
+                    double bestDist = std::numeric_limits<double>::infinity();
+                    float bestRel = 0.0f;
+                    for (int i = 0; i < numPts; ++i) {
+                        double d = TrackColourEngine::haversineMeters(wpt.pos, pts[i].pos);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestRel = std::max(0.0f, float(pts[i].time - startSec));
+                        }
+                    }
+                    pw.relTime = bestRel;
+                }
+            } else {
+                pw.relTime = 0.0f;
+            }
+            _projectedWaypoints.push_back(pw);
+        }
+    }
+
     _pointDataDirty = true;
     _projected = true;
     bumpBatchRevision();
@@ -403,7 +483,15 @@ TrackLayer::appendBatchSegments(int lodLevel,
 void
 TrackLayer::draw(uint pass, const ViewCtx &viewCtx, const TimeCtx &timeCtx)
 {
-    if (!_projected || !_visible || _path_hi.size() < 2)
+    if (!_projected || !_visible)
+        return;
+
+    if (pass == Pass_Waypoints) {
+        _drawWaypoints(viewCtx, timeCtx);
+        return;
+    }
+
+    if (_path_hi.size() < 2)
         return;
 
     const BoundingBox &vp = viewCtx.getBoundingBox();
@@ -551,6 +639,65 @@ const Track*
 TrackLayer::getTrack() const
 {
     return _track;
+}
+
+int
+TrackLayer::waypointCount() const
+{
+    return _track ? int(_track->waypoints.size()) : 0;
+}
+
+bool
+TrackLayer::isWaypointOnly() const
+{
+    return _track && _track->points.isEmpty() && !_track->waypoints.isEmpty();
+}
+
+qint64
+TrackLayer::startEpoch() const
+{
+    return (_track && !_track->points.isEmpty()) ? _track->points.first().time : 0;
+}
+
+qint64
+TrackLayer::endEpoch() const
+{
+    return (_track && !_track->points.isEmpty()) ? _track->points.last().time : 0;
+}
+
+void
+TrackLayer::matchStandaloneWaypointsToTracks(const QList<TrackLayerPtr> &trackLayers)
+{
+    if (!isWaypointOnly() || !_projected)
+        return;
+
+    for (ProjectedWaypoint &pw : _projectedWaypoints) {
+        pw.hasMatchedTrackTime = false;
+        pw.matchedRelTime = 0.0f;
+        if (!pw.hasTime)
+            continue;
+
+        qint64 bestSpanDist = std::numeric_limits<qint64>::max();
+        for (const TrackLayerPtr &trk : trackLayers) {
+            if (!trk || trk.get() == this || trk->isWaypointOnly())
+                continue;
+            qint64 t0 = trk->startEpoch();
+            qint64 t1 = trk->endEpoch();
+            if (t0 <= 0 || t1 < t0)
+                continue;
+            if (pw.epochTime >= t0 - 120 && pw.epochTime <= t1 + 120) {
+                qint64 dist = 0;
+                if (pw.epochTime < t0) dist = t0 - pw.epochTime;
+                else if (pw.epochTime > t1) dist = pw.epochTime - t1;
+                if (dist < bestSpanDist) {
+                    bestSpanDist = dist;
+                    pw.hasMatchedTrackTime = true;
+                    pw.matchedRelTime = std::clamp(
+                        float(pw.epochTime - t0), 0.0f, float(trk->rawDuration()));
+                }
+            }
+        }
+    }
 }
 
 void
@@ -785,6 +932,86 @@ TrackLayer::activeParticlePosition(double mapSeconds,
     if (outDirX)
         *outDirX = dirX;
     return true;
+}
+
+void
+TrackLayer::_drawWaypoints(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
+{
+    if (_projectedWaypoints.isEmpty() ||
+        GLUtil::waypointMarkerType() == GLUtil::WaypointMarkerType::None)
+    {
+        return;
+    }
+
+    const BoundingBox &vp = viewCtx.getBoundingBox();
+    double pad = viewCtx.getResolution() * 32.0 * double(GLUtil::waypointSizeScale());
+    if (_bounds.valid() && vp.valid()) {
+        if (_bounds.lowerRight.x < vp.upperLeft.x - pad ||
+            _bounds.upperLeft.x > vp.lowerRight.x + pad ||
+            _bounds.upperLeft.y < vp.lowerRight.y - pad ||
+            _bounds.lowerRight.y > vp.upperLeft.y + pad) {
+            return;
+        }
+    }
+
+    const bool syncToPlayback = GLUtil::waypointSyncToPlayback();
+    const bool fadeWithComet = GLUtil::waypointFadeWithComet();
+    const double fadeSec = cometFadeSeconds();
+    const double mapSec = timeCtx.getMapSeconds();
+    const bool standalone = isWaypointOnly();
+    const bool selected = viewCtx.isSelected(id());
+
+    QVector4D baseCol = selected
+        ? (_whiteBg ? QVector4D(0.12f, 0.12f, 0.12f, 1.f)
+                    : QVector4D(1.f, 1.f, 1.f, 1.f))
+        : QVector4D(_trackColor.r, _trackColor.g, _trackColor.b, 1.f);
+
+    float radius = float(viewCtx.getResolution() * (selected ? 7.5 : 6.0));
+
+    for (const ProjectedWaypoint &pw : _projectedWaypoints) {
+        double appearTime = 0.0;
+        if (standalone) {
+            if (_timeOfDayMode)
+                appearTime = pw.hasTime ? double(pw.localTodSeconds) : 0.0;
+            else
+                appearTime = pw.hasMatchedTrackTime ? double(pw.matchedRelTime) : 0.0;
+        } else {
+            appearTime = double(pw.relTime) + (_timeOfDayMode ? double(_timeOffsetSeconds) : 0.0);
+        }
+
+        if (syncToPlayback && mapSec < appearTime)
+            continue;
+
+        float alpha = 1.0f;
+        if (fadeWithComet && syncToPlayback && fadeSec > 0.0) {
+            double age = mapSec - appearTime;
+            if (age >= fadeSec)
+                continue;
+            if (age > 0.0) {
+                double k = std::clamp(1.0 - age / fadeSec, 0.0, 1.0);
+                alpha = float(k * k);
+            }
+        }
+
+        if (vp.valid()) {
+            if (pw.worldPos.x < vp.upperLeft.x - pad ||
+                pw.worldPos.x > vp.lowerRight.x + pad ||
+                pw.worldPos.y > vp.upperLeft.y + pad ||
+                pw.worldPos.y < vp.lowerRight.y - pad) {
+                continue;
+            }
+        }
+
+        QVector4D col(baseCol.x(), baseCol.y(), baseCol.z(), alpha);
+        if (GLUtil::inWaypointBatch()) {
+            GLUtil::queueWaypoint(pw.worldPos.x, pw.worldPos.y, radius, col);
+        } else {
+            MapPoint w2c = viewCtx.getWorldToCamera() + pw.worldPos;
+            QMatrix4x4 mvp = viewCtx.getProjection();
+            mvp.translate(float(w2c.x), float(w2c.y), 0.f);
+            GLUtil::drawCircle(mvp, col, radius, true);
+        }
+    }
 }
 
 void
