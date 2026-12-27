@@ -1,0 +1,44 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - name: Install Qt6 and GLM
+        run: |
+          brew install qt glm
+          echo "$(brew --prefix qt)/bin" >> $GITHUB_PATH
+
+      - name: Generate RunParticlesPlus App Icon
+        run: |
+          swift resources/make_icon.swift resources/RunParticles.icns
+
+      - name: Build RunParticlesPlus
+        run: |
+          GLM_INC="$(brew --prefix glm)/include"
+          sed -i '' "s|/Users/dal/Documents/cinder/Cinder/include|$GLM_INC|g" xcode/RunParticles.pro
+          cd xcode
+          qmake RunParticles.pro
+          make -j$(sysctl -n hw.ncpu)
+
+      - name: Bundle & Ad-Hoc Sign
+        run: |
+          cd xcode
+          macdeployqt RunParticlesPlus.app
+          codesign --force --deep --sign - RunParticlesPlus.app
+          ditto -c -k --sequesterRsrc --keepParent RunParticlesPlus.app ../RunParticlesPlus-macOS.zip
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: RunParticlesPlus-macOS
+          path: RunParticlesPlus-macOS.zip
