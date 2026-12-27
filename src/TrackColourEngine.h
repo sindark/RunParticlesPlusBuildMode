@@ -68,6 +68,7 @@ struct TrackColourConfig {
     bool breakOnTrackSegment = false;
     bool hideParticlesInGaps = false;
     bool timeOfDayMode = false;
+    bool showOnMapClock = true;
     double cometFadeSeconds = 0.0;
     bool dynamicFollowZoom = false;
 
@@ -98,6 +99,7 @@ struct TrackColourConfig {
         c.breakOnTrackSegment = qs.value("tracks/breakOnTrackSegmentV2", false).toBool();
         c.hideParticlesInGaps = qs.value("tracks/hideParticlesInGaps", false).toBool();
         c.timeOfDayMode = qs.value("playback/timeOfDayMode", false).toBool();
+        c.showOnMapClock = qs.value("view/showOnMapClock", true).toBool();
         c.cometFadeSeconds = std::max(0.0, qs.value("colouring/cometFadeSeconds", 0.0).toDouble());
         c.dynamicFollowZoom = qs.value("view/dynamicFollowZoom", false).toBool();
         if (c.scaleMode == MetricScaleMode::ViewportPercentiles)
@@ -126,6 +128,7 @@ struct TrackColourConfig {
         qs.setValue("tracks/breakOnTrackSegmentV2", breakOnTrackSegment);
         qs.setValue("tracks/hideParticlesInGaps", hideParticlesInGaps);
         qs.setValue("playback/timeOfDayMode", timeOfDayMode);
+        qs.setValue("view/showOnMapClock", showOnMapClock);
         qs.setValue("colouring/cometFadeSeconds", cometFadeSeconds);
         qs.setValue("view/dynamicFollowZoom", dynamicFollowZoom);
     }

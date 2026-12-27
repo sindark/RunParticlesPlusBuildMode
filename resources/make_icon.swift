@@ -63,6 +63,38 @@ func sampleCubicBezier(_ p0: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ p1: CGPoin
     return pts
 }
 
+func sampleCatmullRom(_ pts: [CGPoint], stepsPerSeg: Int = 18) -> [CGPoint] {
+    guard pts.count >= 2 else { return pts }
+    var out: [CGPoint] = []
+    out.reserveCapacity((pts.count - 1) * stepsPerSeg + 1)
+    for i in 0..<(pts.count - 1) {
+        let p0 = pts[max(0, i - 1)]
+        let p1 = pts[i]
+        let p2 = pts[i + 1]
+        let p3 = pts[min(pts.count - 1, i + 2)]
+        let startStep = (i == 0) ? 0 : 1
+        for s in startStep...stepsPerSeg {
+            let t = CGFloat(s) / CGFloat(stepsPerSeg)
+            let t2 = t * t
+            let t3 = t2 * t
+            let x = 0.5 * (
+                (2.0 * p1.x) +
+                (-p0.x + p2.x) * t +
+                (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2 +
+                (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3
+            )
+            let y = 0.5 * (
+                (2.0 * p1.y) +
+                (-p0.y + p2.y) * t +
+                (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2 +
+                (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3
+            )
+            out.append(CGPoint(x: x, y: y))
+        }
+    }
+    return out
+}
+
 func drawTiltedGrid(in cg: CGContext, rect: CGRect, minorColor: CGColor, majorColor: CGColor, minorWidth: CGFloat, majorWidth: CGFloat) {
     cg.saveGState()
     cg.clip(to: rect)
@@ -97,15 +129,15 @@ func drawTiltedGrid(in cg: CGContext, rect: CGRect, minorColor: CGColor, majorCo
     cg.restoreGState()
 }
 
-func drawSmoothTrack(_ cg: CGContext, points: [CGPoint], tStart: CGFloat, tEnd: CGFloat, width: CGFloat, haloAlpha: CGFloat = 0.42) {
+func drawSmoothTrack(_ cg: CGContext, points: [CGPoint], tStart: CGFloat, tEnd: CGFloat, width: CGFloat, haloAlpha: CGFloat = 0.40) {
     guard points.count >= 2 else { return }
 
-    // Subtle dark halo so colours pop cleanly on both light and dark basemap quadrants
+    // Proportional dark halo so fine and primary trails pop cleanly on both light and dark quadrants
     cg.saveGState()
     cg.setLineCap(.round)
     cg.setLineJoin(.round)
     cg.setStrokeColor(cgColor(0.05, 0.07, 0.11, haloAlpha))
-    cg.setLineWidth(width + 7.5)
+    cg.setLineWidth(width + max(4.0, width * 0.52))
     cg.move(to: points[0])
     for i in 1..<points.count {
         cg.addLine(to: points[i])
@@ -298,56 +330,133 @@ func renderIcon(pixelSize: Int) -> Data {
     cg.strokePath()
     cg.restoreGState()
 
-    // 5. Smoothly Coloured GPS Tracks Spanning All Four Quadrants
-    // Track A: Sweeping diagonal corridor (Bottom-Left -> Top-Right)
-    let trackA = sampleCubicBezier(
-        CGPoint(x: 165, y: 190),
-        CGPoint(x: 340, y: 330),
-        CGPoint(x: 585, y: 560),
-        CGPoint(x: 840, y: 815),
-        steps: 96
-    )
-    drawSmoothTrack(cg, points: trackA, tStart: 0.02, tEnd: 0.98, width: 16.0)
+    // 5. Organic, Exploratory & Terrain-Following GPS Tracks Across All Four Quadrants
+    // Track 1: Winding ravine & river-valley corridor following the wooded valley and topo stream
+    let trackRavine = sampleCatmullRom([
+        CGPoint(x: 845, y: 840),
+        CGPoint(x: 780, y: 775),
+        CGPoint(x: 725, y: 735),
+        CGPoint(x: 695, y: 650),
+        CGPoint(x: 625, y: 600),
+        CGPoint(x: 570, y: 520),
+        CGPoint(x: 545, y: 430),
+        CGPoint(x: 605, y: 365),
+        CGPoint(x: 685, y: 330),
+        CGPoint(x: 765, y: 290),
+        CGPoint(x: 855, y: 315)
+    ], stepsPerSeg: 18)
+    drawSmoothTrack(cg, points: trackRavine, tStart: 0.05, tEnd: 0.96, width: 12.0)
 
-    // Track B: Flowing S-curve across Top-Left -> Bottom-Right
-    let trackB = sampleCubicBezier(
-        CGPoint(x: 195, y: 830),
-        CGPoint(x: 420, y: 740),
-        CGPoint(x: 560, y: 340),
-        CGPoint(x: 835, y: 235),
-        steps: 96
-    )
-    drawSmoothTrack(cg, points: trackB, tStart: 0.18, tEnd: 0.88, width: 14.0)
+    // Track 2: Waterfront & harbour island exploration loop sweeping northeast
+    let trackWaterfront = sampleCatmullRom([
+        CGPoint(x: 145, y: 245),
+        CGPoint(x: 205, y: 190),
+        CGPoint(x: 285, y: 165),
+        CGPoint(x: 345, y: 200),
+        CGPoint(x: 315, y: 265),
+        CGPoint(x: 385, y: 335),
+        CGPoint(x: 475, y: 415),
+        CGPoint(x: 545, y: 495),
+        CGPoint(x: 635, y: 555),
+        CGPoint(x: 735, y: 625),
+        CGPoint(x: 815, y: 710),
+        CGPoint(x: 860, y: 770)
+    ], stepsPerSeg: 18)
+    drawSmoothTrack(cg, points: trackWaterfront, tStart: 0.14, tEnd: 0.92, width: 11.0)
 
-    // Track C: Tilted arterial cross-route (Bottom-Left -> Top-Left -> Top-Right)
-    let trackC1 = sampleQuadBezier(
-        CGPoint(x: 245, y: 170),
-        CGPoint(x: 300, y: 470),
-        CGPoint(x: 365, y: 775),
-        steps: 56
-    )
-    let trackC2 = sampleQuadBezier(
-        CGPoint(x: 365, y: 775),
-        CGPoint(x: 550, y: 730),
-        CGPoint(x: 770, y: 650),
-        steps: 56
-    )
-    drawSmoothTrack(cg, points: trackC1 + trackC2.dropFirst(), tStart: 0.08, tEnd: 0.72, width: 11.5)
+    // Track 3: West-end creek & parkland meander winding across dark and colour OSM quadrants
+    let trackCreek = sampleCatmullRom([
+        CGPoint(x: 195, y: 865),
+        CGPoint(x: 245, y: 800),
+        CGPoint(x: 210, y: 725),
+        CGPoint(x: 265, y: 650),
+        CGPoint(x: 340, y: 610),
+        CGPoint(x: 385, y: 535),
+        CGPoint(x: 350, y: 445),
+        CGPoint(x: 275, y: 395),
+        CGPoint(x: 235, y: 325),
+        CGPoint(x: 295, y: 285),
+        CGPoint(x: 395, y: 290)
+    ], stepsPerSeg: 18)
+    drawSmoothTrack(cg, points: trackCreek, tStart: 0.02, tEnd: 0.78, width: 9.5)
 
-    // Track D: Lower cross-town ride (Bottom-Left -> Bottom-Right)
-    let trackD = sampleQuadBezier(
-        CGPoint(x: 160, y: 385),
-        CGPoint(x: 490, y: 340),
-        CGPoint(x: 855, y: 425),
-        steps: 72
-    )
-    drawSmoothTrack(cg, points: trackD, tStart: 0.30, tEnd: 0.94, width: 11.0)
+    // Track 4: Contour-hugging hilltop exploration loop in the topo quadrant
+    let trackContours = sampleCatmullRom([
+        CGPoint(x: 540, y: 210),
+        CGPoint(x: 615, y: 175),
+        CGPoint(x: 715, y: 165),
+        CGPoint(x: 805, y: 205),
+        CGPoint(x: 845, y: 275),
+        CGPoint(x: 810, y: 355),
+        CGPoint(x: 735, y: 395),
+        CGPoint(x: 650, y: 385),
+        CGPoint(x: 605, y: 315),
+        CGPoint(x: 655, y: 250),
+        CGPoint(x: 745, y: 245)
+    ], stepsPerSeg: 16)
+    drawSmoothTrack(cg, points: trackContours, tStart: 0.24, tEnd: 0.98, width: 8.0)
 
-    // Glowing particle heads at leading endpoints
-    drawParticle(cg, at: trackA.last!, radius: 13.0, color: rainbowColor(0.98))
-    drawParticle(cg, at: trackB.last!, radius: 11.5, color: rainbowColor(0.88))
-    drawParticle(cg, at: trackC2.last!, radius: 10.0, color: rainbowColor(0.72))
-    drawParticle(cg, at: trackD.last!, radius: 10.0, color: rainbowColor(0.94))
+    // Track 5: Crosstown ravine / Beltline sweeping organic arc
+    let trackBeltline = sampleCatmullRom([
+        CGPoint(x: 145, y: 555),
+        CGPoint(x: 230, y: 575),
+        CGPoint(x: 325, y: 635),
+        CGPoint(x: 425, y: 680),
+        CGPoint(x: 525, y: 695),
+        CGPoint(x: 620, y: 735),
+        CGPoint(x: 705, y: 795),
+        CGPoint(x: 760, y: 860)
+    ], stepsPerSeg: 16)
+    drawSmoothTrack(cg, points: trackBeltline, tStart: 0.10, tEnd: 0.85, width: 9.0)
+
+    // Track 6: Central exploratory neighbourhood weave
+    let trackCentralLoop = sampleCatmullRom([
+        CGPoint(x: 430, y: 465),
+        CGPoint(x: 485, y: 540),
+        CGPoint(x: 565, y: 565),
+        CGPoint(x: 605, y: 495),
+        CGPoint(x: 555, y: 425),
+        CGPoint(x: 470, y: 415),
+        CGPoint(x: 415, y: 485),
+        CGPoint(x: 455, y: 580),
+        CGPoint(x: 525, y: 630)
+    ], stepsPerSeg: 16)
+    drawSmoothTrack(cg, points: trackCentralLoop, tStart: 0.34, tEnd: 0.88, width: 7.2)
+
+    // Track 7: Northwest exploratory switchback spur
+    let trackNorthWest = sampleCatmullRom([
+        CGPoint(x: 410, y: 865),
+        CGPoint(x: 365, y: 795),
+        CGPoint(x: 300, y: 775),
+        CGPoint(x: 265, y: 710),
+        CGPoint(x: 320, y: 685),
+        CGPoint(x: 385, y: 735),
+        CGPoint(x: 455, y: 785),
+        CGPoint(x: 505, y: 835)
+    ], stepsPerSeg: 14)
+    drawSmoothTrack(cg, points: trackNorthWest, tStart: 0.00, tEnd: 0.66, width: 6.8)
+
+    // Track 8: Southern lakeshore & parkland curve
+    let trackSouthShore = sampleCatmullRom([
+        CGPoint(x: 155, y: 370),
+        CGPoint(x: 215, y: 435),
+        CGPoint(x: 310, y: 460),
+        CGPoint(x: 415, y: 385),
+        CGPoint(x: 490, y: 315),
+        CGPoint(x: 565, y: 255),
+        CGPoint(x: 655, y: 195)
+    ], stepsPerSeg: 14)
+    drawSmoothTrack(cg, points: trackSouthShore, tStart: 0.40, tEnd: 0.94, width: 7.2)
+
+    // Glowing particle heads at active leading endpoints
+    drawParticle(cg, at: trackRavine.last!, radius: 11.0, color: rainbowColor(0.96))
+    drawParticle(cg, at: trackWaterfront.last!, radius: 10.5, color: rainbowColor(0.92))
+    drawParticle(cg, at: trackCreek.last!, radius: 9.0, color: rainbowColor(0.78))
+    drawParticle(cg, at: trackContours.last!, radius: 8.5, color: rainbowColor(0.98))
+    drawParticle(cg, at: trackBeltline.last!, radius: 9.0, color: rainbowColor(0.85))
+    drawParticle(cg, at: trackCentralLoop.last!, radius: 8.0, color: rainbowColor(0.88))
+    drawParticle(cg, at: trackNorthWest.last!, radius: 7.5, color: rainbowColor(0.66))
+    drawParticle(cg, at: trackSouthShore.last!, radius: 7.8, color: rainbowColor(0.94))
 
     // Subtle specular inner edge around squircle
     cg.saveGState()

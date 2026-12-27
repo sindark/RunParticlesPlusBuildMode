@@ -211,15 +211,18 @@ private:
 class BottomRightBadgeFilter : public QObject
 {
 public:
-    BottomRightBadgeFilter(QWidget *host, QWidget *overlay)
-        : QObject(host), _host(host), _overlay(overlay) {}
+    BottomRightBadgeFilter(QWidget *host, QWidget *overlay, QWidget *belowOverlay = nullptr)
+        : QObject(host), _host(host), _overlay(overlay), _belowOverlay(belowOverlay) {}
 
     void reposition()
     {
         if (_host && _overlay) {
             _overlay->adjustSize();
+            int bottomPad = 12;
+            if (_belowOverlay && _belowOverlay->isVisible())
+                bottomPad += _belowOverlay->height() + 4;
             _overlay->move(std::max(0, _host->width() - _overlay->width() - 14),
-                           std::max(0, _host->height() - _overlay->height() - 12));
+                           std::max(0, _host->height() - _overlay->height() - bottomPad));
         }
     }
 
@@ -234,6 +237,7 @@ protected:
 private:
     QWidget *_host;
     QWidget *_overlay;
+    QWidget *_belowOverlay;
 };
 
 class InMapLegendWidget : public QFrame
@@ -698,6 +702,7 @@ MainWindow::MainWindow(QWidget * parent,
     _centreOnTorontoAction(nullptr),
     _showCheatSheetAction(nullptr),
     _timeOfDayAction(nullptr),
+    _showOnMapClockAction(nullptr),
     _basemapInvertAction(nullptr),
     _setCustomTileUrlAction(nullptr),
     _setTileApiKeyAction(nullptr),
@@ -858,6 +863,18 @@ MainWindow::MainWindow(QWidget * parent,
     _glWidget->installEventFilter(badgeFilter);
     badgeFilter->reposition();
 
+    QLabel *clockOverlay = new QLabel(_glWidget);
+    clockOverlay->setObjectName("onMapClockOverlay");
+    clockOverlay->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    clockOverlay->setAlignment(Qt::AlignRight | Qt::AlignBottom);
+    QGraphicsDropShadowEffect *clockShadow = new QGraphicsDropShadowEffect(clockOverlay);
+    clockShadow->setBlurRadius(6.0);
+    clockShadow->setOffset(0.0, 1.0);
+    clockOverlay->setGraphicsEffect(clockShadow);
+    clockOverlay->hide();
+    BottomRightBadgeFilter *clockFilter = new BottomRightBadgeFilter(_glWidget, clockOverlay);
+    _glWidget->installEventFilter(clockFilter);
+
     QLabel *speedIndicator = new QLabel(_glWidget);
     speedIndicator->setObjectName("hotkeySpeedIndicator");
     speedIndicator->setAttribute(Qt::WA_TransparentForMouseEvents, true);
@@ -867,7 +884,8 @@ MainWindow::MainWindow(QWidget * parent,
     speedShadow->setOffset(0.0, 1.0);
     speedIndicator->setGraphicsEffect(speedShadow);
     speedIndicator->hide();
-    BottomRightBadgeFilter *speedFilter = new BottomRightBadgeFilter(_glWidget, speedIndicator);
+    BottomRightBadgeFilter *speedFilter =
+        new BottomRightBadgeFilter(_glWidget, speedIndicator, clockOverlay);
     _glWidget->installEventFilter(speedFilter);
 
     QTimer *speedHideTimer = new QTimer(this);
@@ -912,6 +930,16 @@ MainWindow::MainWindow(QWidget * parent,
     connect(_timeOfDayAction, &QAction::toggled,
             this, &MainWindow::slotTimeOfDayModeToggled);
     _viewMenu->addAction(_timeOfDayAction);
+
+    _showOnMapClockAction = new QAction("Show On-Map Local Clock (24-Hour Mode)", this);
+    _showOnMapClockAction->setCheckable(true);
+    _showOnMapClockAction->setChecked(_colourConfig.showOnMapClock);
+    _showOnMapClockAction->setToolTip(
+        "Display a clean local clock readout (HH:MM) in the bottom-right corner of the map "
+        "whenever 24-Hour Clock Mode is active.");
+    connect(_showOnMapClockAction, &QAction::toggled,
+            this, &MainWindow::slotShowOnMapClockToggled);
+    _viewMenu->addAction(_showOnMapClockAction);
 
     QAction *todHintAct = new QAction(
         "   Aligns tracks to real local start time (00:00–24:00; try 512x–2048x)", this);
@@ -1158,6 +1186,8 @@ MainWindow::MainWindow(QWidget * parent,
 
     _loadBaseMap();
     _updateLegendDialog();
+    _updateOnMapClockStyle();
+    _updateOnMapClock(_glWidget->getMapSeconds());
 }
 
 MainWindow::~MainWindow()
@@ -1610,6 +1640,7 @@ MainWindow::_applyBasemapSettings(bool ensureVisible)
     }
     _updateLegendDialog();
     _updateCheatSheetStyle();
+    _updateOnMapClockStyle();
     _glWidget->update();
 }
 
@@ -1802,7 +1833,18 @@ MainWindow::slotTimeOfDayModeToggled(bool enabled)
 
     _glWidget->slotPause();
     _glWidget->slotRewind();
+    _updateOnMapClockStyle();
+    _updateOnMapClock(_glWidget->getMapSeconds());
     _glWidget->update();
+}
+
+void
+MainWindow::slotShowOnMapClockToggled(bool enabled)
+{
+    _colourConfig.showOnMapClock = enabled;
+    _colourConfig.save();
+    _updateOnMapClockStyle();
+    _updateOnMapClock(_glWidget->getMapSeconds());
 }
 
 void
@@ -2347,6 +2389,67 @@ MainWindow::slotHideCheatSheet()
 }
 
 void
+MainWindow::_updateOnMapClockStyle()
+{
+    QLabel *lbl = _glWidget->findChild<QLabel*>("onMapClockOverlay");
+    if (!lbl)
+        return;
+
+    bool lightBg = _isLightBasemap();
+    QString textColour = lightBg ? "#111827" : "#F8FAFC";
+    QColor shadowColour = lightBg ? QColor(255, 255, 255, 220) : QColor(0, 0, 0, 220);
+
+    if (auto *fx = qobject_cast<QGraphicsDropShadowEffect*>(lbl->graphicsEffect())) {
+        fx->setColor(shadowColour);
+    }
+    lbl->setStyleSheet(QString(
+        "QLabel#onMapClockOverlay {"
+        "  color: %1;"
+        "  background: transparent;"
+        "  border: none;"
+        "  font-family: 'SF Mono', 'Menlo', monospace;"
+        "  font-size: 20px;"
+        "  font-weight: 700;"
+        "}").arg(textColour));
+    lbl->adjustSize();
+    lbl->move(std::max(0, _glWidget->width() - lbl->width() - 14),
+              std::max(0, _glWidget->height() - lbl->height() - 12));
+}
+
+void
+MainWindow::_updateOnMapClock(double mapSeconds)
+{
+    QLabel *lbl = _glWidget->findChild<QLabel*>("onMapClockOverlay");
+    if (!lbl)
+        return;
+
+    if (!_colourConfig.timeOfDayMode || !_colourConfig.showOnMapClock) {
+        if (lbl->isVisible())
+            lbl->hide();
+        return;
+    }
+
+    int totalSec = std::max(0, int(mapSeconds));
+    int hours = totalSec / 3600;
+    int mins = (totalSec % 3600) / 60;
+    QChar zero('0');
+    QString clockText = QString("%1:%2")
+                            .arg(hours, 2, 10, zero)
+                            .arg(mins, 2, 10, zero);
+
+    bool needsLayout = (lbl->text() != clockText) || !lbl->isVisible();
+    if (lbl->text() != clockText)
+        lbl->setText(clockText);
+    if (needsLayout) {
+        lbl->adjustSize();
+        lbl->move(std::max(0, _glWidget->width() - lbl->width() - 14),
+                  std::max(0, _glWidget->height() - lbl->height() - 12));
+        lbl->show();
+        lbl->raise();
+    }
+}
+
+void
 MainWindow::_showHotkeySpeedIndicator(const QString &speedText)
 {
     QLabel *lbl = _glWidget->findChild<QLabel*>("hotkeySpeedIndicator");
@@ -2371,8 +2474,13 @@ MainWindow::_showHotkeySpeedIndicator(const QString &speedText)
         "}").arg(textColour));
     lbl->setText(QString("Speed: %1").arg(speedText));
     lbl->adjustSize();
+    int bottomPad = 12;
+    if (QLabel *clockLbl = _glWidget->findChild<QLabel*>("onMapClockOverlay")) {
+        if (clockLbl->isVisible())
+            bottomPad += clockLbl->height() + 4;
+    }
     lbl->move(std::max(0, _glWidget->width() - lbl->width() - 14),
-              std::max(0, _glWidget->height() - lbl->height() - 12));
+              std::max(0, _glWidget->height() - lbl->height() - bottomPad));
     lbl->show();
     lbl->raise();
 
@@ -2848,6 +2956,7 @@ void
 MainWindow::slotTimeChanged(double mapSeconds)
 {
     _playbackWidget->setTime(mapSeconds);
+    _updateOnMapClock(mapSeconds);
     if (QLabel *badge = _glWidget->findChild<QLabel*>("allTracksFinishedBadge")) {
         bool enabled = badge->property("enabledByUser").toBool();
         int dur = _effectivePlaybackDuration();

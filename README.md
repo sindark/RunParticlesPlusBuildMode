@@ -38,7 +38,7 @@ It is designed to load and smoothly animate large personal GPS archives (thousan
 - **Comet-Tail / Fading Wake Trails:** Smoothly fades older trail segments behind moving markers over `5 Minutes`, `15 Minutes`, `30 Minutes`, `1 Hour`, or `2 Hours` (or `Off` for permanent trails).
 
 ### 3. 24-Hour Clock ("Time-of-Day") Mode & Playback Controls (`View` menu)
-- `View → 24-Hour Clock (Time-of-Day) Mode` aligns every track to its real local start time (`00:00:00`–`24:00:00`), displays the clock as `HH:MM:SS`, and adds `512x`, `1024x`, and `2048x` speeds alongside `1x`–`256x`.
+- `View → 24-Hour Clock (Time-of-Day) Mode` aligns every track to its real local start time (`00:00:00`–`24:00:00`), displays the clock as `HH:MM:SS`, offers an optional clean on-map local clock readout (`View → Show On-Map Local Clock (24-Hour Mode)`), and adds `512x`, `1024x`, and `2048x` speeds alongside `1x`–`256x`.
 - Global hotkeys: `Space` (play/pause), `R` (pause and reset to `00:00:00`), `-` / `=` (`+`) to step playback speed with a 3-second on-map readout, `J` / `K` / `L` (reverse / pause / forward), and `?` or `/` to toggle the centred **Keyboard Shortcuts Cheat Sheet** (`Esc` or click to close).
 
 ### 4. Dynamic Zoom Modes (`View → Dynamic Zoom Mode`)

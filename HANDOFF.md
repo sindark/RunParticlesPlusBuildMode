@@ -57,8 +57,8 @@ Understanding *why* each feature exists keeps future UI, camera, and shader chan
   - Menus enable written tooltips (`setToolTipsVisible(true)`), plus `View → Keyboard Shortcuts Cheat Sheet (? / /)` and `View → Hotkeys Reference`.
 
 ### B. 24-Hour Clock ("Time-of-Day") Mode
-- **Menu:** `View → 24-Hour Clock (Time-of-Day) Mode` (persisted under `"playback/timeOfDayMode"`).
-- **Implementation:** `PathPoint::time` and `RawTrackMetrics::relTime` stay track-local (`0.0` at each track's first point) so toggling never re-projects paths. Each `TrackLayer` stores `_timeOffsetSeconds` from its local clock start time (`QDateTime::fromSecsSinceEpoch(...).time()`) and shifts `duration()`, `appendBatchSegments()`, `draw()`, and `activeParticlePosition()`. `PlaybackWidget` formats time as `HH:MM:SS` in this mode and offers `512x`, `1024x`, and `2048x` speeds so a 24-hour (`86,400 s`) day plays smoothly.
+- **Menu:** `View → 24-Hour Clock (Time-of-Day) Mode` (persisted under `"playback/timeOfDayMode"`) and checkable `View → Show On-Map Local Clock (24-Hour Mode)` (persisted under `"view/showOnMapClock"`, default `true`).
+- **Implementation:** `PathPoint::time` and `RawTrackMetrics::relTime` stay track-local (`0.0` at each track's first point) so toggling never re-projects paths. Each `TrackLayer` stores `_timeOffsetSeconds` from its local clock start time (`QDateTime::fromSecsSinceEpoch(...).time()`) and shifts `duration()`, `appendBatchSegments()`, `draw()`, and `activeParticlePosition()`. `PlaybackWidget` formats time as `HH:MM:SS` in this mode and offers `512x`, `1024x`, and `2048x` speeds so a 24-hour (`86,400 s`) day plays smoothly. When enabled, `onMapClockOverlay` displays a crisp, basemap-contrasting `HH:MM` text-only clock in the bottom-right corner of `_glWidget` (and `hotkeySpeedIndicator` automatically stacks right above it).
 
 ### C. Comet-Tail / Fading Wake Trails
 - **Menu:** `Colouring → Comet-Tail / Fading Wake Trails` (`Off (Permanent Trails)`, `5 Minutes`, `15 Minutes`, `30 Minutes`, `1 Hour`, `2 Hours`; persisted under `"colouring/cometFadeSeconds"` and cached in `TrackLayer`'s lock-free `std::atomic<double>`).
@@ -86,7 +86,7 @@ Understanding *why* each feature exists keeps future UI, camera, and shader chan
 - **Unselected tracks (`src/Map.cpp`):** Merged into one vertex-extruded `GL_TRIANGLES` buffer (`ensureBatchShader()` inline GLSL) sorted by `timeStart` and drawn in one `glDrawElements` call.
 - **Selected tracks (`resources/track1.vert`, `track1.geom`, `track1.frag`):** Drawn via `TrackLayer::draw()`.
 - **Instanced markers (`src/GLUtil.cpp`):** All particle markers draw in 1 `glDrawArraysInstanced` call, including the custom 128×128 `Union Flow Dutch Bike (Cobalt Blue)` sprite flipping horizontally with travel direction.
-- **4-Quadrant App Icon (`resources/make_icon.swift`):** Built during CI before `qmake` via `swift resources/make_icon.swift resources/RunParticles.icns` + `iconutil` (and also refreshes `assets/RunParticles.iconset/icon_128x128.png` for `AboutDialog`), showing 4 basemap quadrants overlaid with smoothly coloured Indigo→Red GPS trails and glowing particle heads.
+- **4-Quadrant App Icon (`resources/make_icon.swift`):** Built during CI before `qmake` via `swift resources/make_icon.swift resources/RunParticles.icns` + `iconutil` (and also refreshes `assets/RunParticles.iconset/icon_128x128.png` for `AboutDialog`), showing 4 basemap quadrants overlaid with 8 smooth Catmull-Rom exploratory, terrain-following GPS trails (ravines, waterfront loops, contour-hugging curves, and neighbourhood meanders) and glowing particle heads.
 
 ---
 
@@ -137,9 +137,14 @@ Once the current build on `master` compiles green and is verified by Milan, cand
   - **Dynamic Zoom Menu & Gap Filter Fixes (`src/MainWindow.cpp`, `src/TrackLayer.cpp`, `src/TrackColourEngine.h`):**
     - Fixed `_syncDynamicZoomMenus()` so `View → Dynamic Zoom Mode` and `Colouring → Speed, Slope & Elevation Scaling` always display strictly one checkmark on macOS (temporarily toggling `setExclusive(false)` while syncing all items without blocking `QAction::changed()`), and escaped `&` as `&&` in menu labels.
     - Fixed `TrackLayer::project()` with `simplifyPreservingBreaks()` so Douglas-Peucker LOD simplification never merges long straight streets across GPS gaps, raised the default gap filter threshold to `1000 m` (`tracks/gapThresholdMetersV3`), and clarified the menu label to `Set Gap Filter Threshold (Hide Jumps Over %1 m)...`.
+  - **On-Map Local Clock & Organic Icon Redesign (`src/TrackColourEngine.h`, `src/MainWindow.h/.cpp`, `resources/make_icon.swift`):**
+    - Added checkable `View → Show On-Map Local Clock (24-Hour Mode)` (`view/showOnMapClock`, default on) rendering a transparent, basemap-contrasting `HH:MM` clock in the bottom-right corner of `_glWidget` whenever 24-Hour Clock Mode is active, with `hotkeySpeedIndicator` automatically stacking above it.
+    - Redesigned `resources/make_icon.swift` with 8 smooth Catmull-Rom exploratory, terrain-following trails and proportional halos across all four basemap quadrants.
 - **Immediate Next Steps:**
   1. Push these changes to GitHub in **one commit** (without `[skip ci]`) via AI Studio's GitHub panel so GitHub Actions builds `RunParticlesPlus-macOS.zip`.
   2. Download `RunParticlesPlus-macOS.zip` from GitHub Actions and verify:
-     - `View → Dynamic Zoom Mode` shows strictly one checkmark at a time and displays `Fixed Camera & Whole Dataset / Manual Scaling` cleanly
-     - Long straight streets remain intact when zoomed out (only actual GPS jumps over `1000 m` are hidden; adjust threshold anytime in `Colouring → Set Gap Filter Threshold (Hide Jumps Over 1000 m)...`)
+     - `View → Dynamic Zoom Mode` shows strictly one checkmark at a time and displays `&` cleanly
+     - Long straight streets remain intact when zoomed out (default gap filter threshold `1000 m`)
+     - `View → Show On-Map Local Clock (24-Hour Mode)` displays a clean `HH:MM` clock in the bottom-right corner during 24-Hour Clock Mode (with `Speed: ...` stacking above it)
+     - Updated app icon shows organic, terrain-following exploratory trails in Finder, Dock, and About dialog
   3. After verification, choose any desired items from Section 4.

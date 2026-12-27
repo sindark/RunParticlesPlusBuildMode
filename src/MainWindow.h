@@ -134,6 +134,7 @@ public slots:
     void slotShowLegendDialog();
     void slotReapplyTrackColouring();
     void slotTimeOfDayModeToggled(bool enabled);
+    void slotShowOnMapClockToggled(bool enabled);
     void slotCometFadeSelected(QAction *action);
     void slotDynamicZoomModeSelected(QAction *action);
 
@@ -152,6 +153,8 @@ protected:
     void _updateCheatSheetStyle();
     void _syncDynamicZoomMenus();
     int _effectivePlaybackDuration() const;
+    void _updateOnMapClockStyle();
+    void _updateOnMapClock(double mapSeconds);
     void _showHotkeySpeedIndicator(const QString &speedText);
 
     MapFileIO *_fileIO;
@@ -175,6 +178,7 @@ protected:
     QAction *_centreOnTorontoAction;
     QAction *_showCheatSheetAction;
     QAction *_timeOfDayAction;
+    QAction *_showOnMapClockAction;
     QAction *_forwardAction;
     QAction *_backAction;
     QAction *_rewindAction;
