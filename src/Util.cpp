@@ -1,16 +1,34 @@
 #include "Util.h"
 
+#include <cstring>
 #include <time.h>
 
+#include <QDateTime>
 #include <QFile>
 
-unsigned int 
-Util::parseTime(const char* timeCStr) 
+unsigned int
+Util::parseTime(const char* timeCStr)
 {
+    if (!timeCStr || !*timeCStr)
+        return 0;
+
+    QString s = QString::fromUtf8(timeCStr).trimmed();
+    QDateTime dt = QDateTime::fromString(s, Qt::ISODateWithMs);
+    if (!dt.isValid())
+        dt = QDateTime::fromString(s, Qt::ISODate);
+    if (dt.isValid()) {
+        qint64 secs = dt.toSecsSinceEpoch();
+        return (secs > 0) ? static_cast<unsigned int>(secs) : 0;
+    }
+
     struct tm thisTime;
-    strptime(timeCStr, "%Y-%m-%dT%H:%M:%SZ", &thisTime);
-    return static_cast<uint>(timegm(&thisTime));
-};
+    std::memset(&thisTime, 0, sizeof(thisTime));
+    if (strptime(timeCStr, "%Y-%m-%dT%H:%M:%SZ", &thisTime) != nullptr) {
+        time_t t = timegm(&thisTime);
+        return (t > 0) ? static_cast<unsigned int>(t) : 0;
+    }
+    return 0;
+}
 
 QString
 Util::secondsToString(int seconds)

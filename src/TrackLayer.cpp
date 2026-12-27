@@ -389,6 +389,9 @@ TrackLayer::project(const Projection &projection)
             pw.hasMatchedTrackTime = false;
             pw.matchedRelTime = 0.0f;
             pw.localTodSeconds = 0.0f;
+            pw.matchedTodSeconds = 0.0f;
+            double latRad = wpt.pos.y * (3.14159265358979323846 / 180.0);
+            pw.mercScale = float(1.0 / std::max(0.15, std::cos(latRad)));
             pw.name = wpt.name;
             pw.emoji = GLUtil::extractWaypointEmoji(wpt.symbol);
             pw.ringColor = GLUtil::waypointRingColour(wpt.name, wpt.symbol, _track->name);
@@ -396,6 +399,7 @@ TrackLayer::project(const Projection &projection)
             if (wpt.hasTime) {
                 QTime lt = QDateTime::fromSecsSinceEpoch(wpt.time).time();
                 pw.localTodSeconds = float(lt.hour() * 3600 + lt.minute() * 60 + lt.second());
+                pw.matchedTodSeconds = pw.localTodSeconds;
             }
 
             if (numPts > 0) {
@@ -650,6 +654,19 @@ TrackLayer::waypointCount() const
     return _track ? int(_track->waypoints.size()) : 0;
 }
 
+int
+TrackLayer::matchedWaypointCount() const
+{
+    if (!isWaypointOnly())
+        return waypointCount();
+    int matched = 0;
+    for (const ProjectedWaypoint &pw : _projectedWaypoints) {
+        if (pw.hasMatchedTrackTime)
+            ++matched;
+    }
+    return matched;
+}
+
 bool
 TrackLayer::isWaypointOnly() const
 {
@@ -674,66 +691,253 @@ TrackLayer::matchStandaloneWaypointsToTracks(const QList<TrackLayerPtr> &trackLa
     if (!isWaypointOnly() || !_projected)
         return;
 
-    struct TrackSpan {
+    struct TrackEntry {
         qint64 t0;
         qint64 t1;
         unsigned int dur;
+        float timeOffsetSec;
+        BoundingBox bounds;
+        MapPoint origin;
+        const Path *path;
     };
-    std::vector<TrackSpan> spans;
-    spans.reserve(size_t(trackLayers.size()));
+    std::vector<TrackEntry> entries;
+    entries.reserve(size_t(trackLayers.size()));
     for (const TrackLayerPtr &trk : trackLayers) {
-        if (!trk || trk.get() == this || trk->isWaypointOnly())
+        if (!trk || trk.get() == this || trk->isWaypointOnly() || !trk->isProjected())
             continue;
+        const Path &hi = trk->hiResPath();
         qint64 t0 = trk->startEpoch();
         qint64 t1 = trk->endEpoch();
-        if (t0 > 0 && t1 >= t0)
-            spans.push_back({t0, t1, trk->rawDuration()});
+        if (hi.size() < 2 && !(t0 > 0 && t1 >= t0))
+            continue;
+        TrackEntry te;
+        te.t0 = (t0 > 0 && t1 >= t0) ? t0 : 0;
+        te.t1 = (t0 > 0 && t1 >= t0) ? t1 : 0;
+        te.dur = trk->rawDuration();
+        te.timeOffsetSec = trk->timeOffsetSeconds();
+        te.bounds = trk->getBoundingBox();
+        te.origin = trk->position();
+        te.path = &hi;
+        entries.push_back(te);
     }
 
-    _hasLoadedTrackSiblings = !spans.empty();
+    _hasLoadedTrackSiblings = !entries.empty();
 
-    std::sort(spans.begin(), spans.end(),
-              [](const TrackSpan &a, const TrackSpan &b) { return a.t0 < b.t0; });
+    std::sort(entries.begin(), entries.end(),
+              [](const TrackEntry &a, const TrackEntry &b) { return a.t0 < b.t0; });
 
-    std::vector<qint64> prefixMaxEnd(spans.size(), 0);
+    std::vector<qint64> prefixMaxEnd(entries.size(), 0);
     qint64 runMax = 0;
-    for (size_t i = 0; i < spans.size(); ++i) {
-        if (spans[i].t1 > runMax)
-            runMax = spans[i].t1;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].t1 > runMax)
+            runMax = entries[i].t1;
         prefixMaxEnd[i] = runMax;
     }
 
-    const qint64 kToleranceSec = 300;
+    auto closestPointOnTrack = [](const TrackEntry &te,
+                                  const MapPoint &worldPos,
+                                  double maxDistMerc,
+                                  float *outRelTime,
+                                  double *outDistMerc2) -> bool
+    {
+        if (!te.path || te.path->size() < 2)
+            return false;
+        if (te.bounds.valid()) {
+            if (worldPos.x < te.bounds.upperLeft.x - maxDistMerc ||
+                worldPos.x > te.bounds.lowerRight.x + maxDistMerc ||
+                worldPos.y > te.bounds.upperLeft.y + maxDistMerc ||
+                worldPos.y < te.bounds.lowerRight.y - maxDistMerc) {
+                return false;
+            }
+        }
+        const double px = worldPos.x - te.origin.x;
+        const double py = worldPos.y - te.origin.y;
+        double bestD2 = maxDistMerc * maxDistMerc;
+        float bestT = 0.0f;
+        bool found = false;
+        const Path &path = *te.path;
+        const int n = int(path.size());
+        for (int i = 1; i < n; ++i) {
+            const double ax = path[i - 1].pos.x;
+            const double ay = path[i - 1].pos.y;
+            const double bx = path[i].pos.x;
+            const double by = path[i].pos.y;
+            const double abx = bx - ax;
+            const double aby = by - ay;
+            const double apx = px - ax;
+            const double apy = py - ay;
+            const double abLen2 = abx * abx + aby * aby;
+            double frac = 0.0;
+            if (abLen2 > 1e-9) {
+                frac = std::clamp((apx * abx + apy * aby) / abLen2, 0.0, 1.0);
+            }
+            const double cx = ax + frac * abx;
+            const double cy = ay + frac * aby;
+            const double dx = px - cx;
+            const double dy = py - cy;
+            const double d2 = dx * dx + dy * dy;
+            if (d2 <= bestD2) {
+                bestD2 = d2;
+                bestT = path[i - 1].time + float(frac) * (path[i].time - path[i - 1].time);
+                found = true;
+            }
+        }
+        if (found) {
+            if (outRelTime) *outRelTime = bestT;
+            if (outDistMerc2) *outDistMerc2 = bestD2;
+        }
+        return found;
+    };
+
+    auto matchByEpoch = [&](const ProjectedWaypoint &pw,
+                            qint64 queryEpoch,
+                            bool requireSpatial,
+                            double spatialMeters,
+                            float *outRelTime,
+                            float *outTodSec) -> bool
+    {
+        const qint64 kToleranceSec = 600;
+        auto upper = std::upper_bound(
+            entries.begin(), entries.end(), queryEpoch + kToleranceSec,
+            [](qint64 limit, const TrackEntry &s) { return limit < s.t0; });
+        if (upper == entries.begin())
+            return false;
+
+        const double maxSpatialMerc = spatialMeters * double(pw.mercScale);
+        bool foundSpatial = false;
+        double bestSpatialD2 = std::numeric_limits<double>::infinity();
+        bool foundAny = false;
+        qint64 bestSpanDist = std::numeric_limits<qint64>::max();
+        float bestRel = 0.0f;
+        float bestTod = pw.localTodSeconds;
+
+        size_t idx = size_t(upper - entries.begin());
+        while (idx > 0) {
+            --idx;
+            if (prefixMaxEnd[idx] < queryEpoch - kToleranceSec)
+                break;
+            const TrackEntry &s = entries[idx];
+            if (s.t0 <= 0)
+                continue;
+            if (queryEpoch >= s.t0 - kToleranceSec && queryEpoch <= s.t1 + kToleranceSec) {
+                float relT = std::clamp(float(queryEpoch - s.t0), 0.0f, float(s.dur));
+                float todT = s.timeOffsetSec + relT;
+                double d2 = 0.0;
+                float closeT = relT;
+                if (closestPointOnTrack(s, pw.worldPos, maxSpatialMerc, &closeT, &d2)) {
+                    if (!foundSpatial || d2 < bestSpatialD2) {
+                        foundSpatial = true;
+                        bestSpatialD2 = d2;
+                        bestRel = relT;
+                        bestTod = todT;
+                    }
+                } else if (!requireSpatial && !foundSpatial) {
+                    qint64 spanDist = 0;
+                    if (queryEpoch < s.t0) spanDist = s.t0 - queryEpoch;
+                    else if (queryEpoch > s.t1) spanDist = queryEpoch - s.t1;
+                    if (!foundAny || spanDist < bestSpanDist) {
+                        foundAny = true;
+                        bestSpanDist = spanDist;
+                        bestRel = relT;
+                        bestTod = todT;
+                    }
+                }
+            }
+        }
+
+        if (foundSpatial || (!requireSpatial && foundAny)) {
+            if (outRelTime) *outRelTime = bestRel;
+            if (outTodSec) *outTodSec = bestTod;
+            return true;
+        }
+        return false;
+    };
+
     for (ProjectedWaypoint &pw : _projectedWaypoints) {
         pw.hasMatchedTrackTime = false;
         pw.matchedRelTime = 0.0f;
-        if (!pw.hasTime || spans.empty())
+        pw.matchedTodSeconds = pw.localTodSeconds;
+        if (entries.empty())
             continue;
 
-        auto upper = std::upper_bound(
-            spans.begin(), spans.end(), pw.epochTime + kToleranceSec,
-            [](qint64 limit, const TrackSpan &s) { return limit < s.t0; });
-        if (upper == spans.begin())
+        // Tier 1: Direct UTC timestamp match (+/- 10 min, within 1 km of track)
+        if (pw.hasTime &&
+            matchByEpoch(pw, pw.epochTime, true, 1000.0,
+                         &pw.matchedRelTime, &pw.matchedTodSeconds))
+        {
+            pw.hasMatchedTrackTime = true;
             continue;
+        }
 
-        qint64 bestSpanDist = std::numeric_limits<qint64>::max();
-        size_t idx = size_t(upper - spans.begin());
-        while (idx > 0) {
-            --idx;
-            if (prefixMaxEnd[idx] < pw.epochTime - kToleranceSec)
-                break;
-            const TrackSpan &s = spans[idx];
-            if (pw.epochTime >= s.t0 - kToleranceSec && pw.epochTime <= s.t1 + kToleranceSec) {
-                qint64 dist = 0;
-                if (pw.epochTime < s.t0) dist = s.t0 - pw.epochTime;
-                else if (pw.epochTime > s.t1) dist = pw.epochTime - s.t1;
-                if (dist < bestSpanDist) {
-                    bestSpanDist = dist;
-                    pw.hasMatchedTrackTime = true;
-                    pw.matchedRelTime = std::clamp(
-                        float(pw.epochTime - s.t0), 0.0f, float(s.dur));
-                }
+        // Tier 2: Local-timezone-shifted timestamp match (handles FIT tracks
+        // whose timestamps were shifted to local time), verified spatially.
+        if (pw.hasTime) {
+            qint64 localOffset = QDateTime::fromSecsSinceEpoch(pw.epochTime).offsetFromUtc();
+            if (localOffset != 0 &&
+                matchByEpoch(pw, pw.epochTime + localOffset, true, 350.0,
+                             &pw.matchedRelTime, &pw.matchedTodSeconds))
+            {
+                pw.hasMatchedTrackTime = true;
+                continue;
             }
+        }
+
+        // Tier 3: Spatial proximity fallback (within 250 m of any loaded track).
+        // Ensures waypoints along visible tracks always appear when a track passes
+        // them even if recording was paused, edited later, or from another session.
+        const double maxSpatialMerc = 250.0 * double(pw.mercScale);
+        const double closeTieMerc2 = (30.0 * double(pw.mercScale)) * (30.0 * double(pw.mercScale));
+
+        bool foundCloseTie = false;
+        qint64 bestCloseTimeGap = std::numeric_limits<qint64>::max();
+        double bestCloseD2 = std::numeric_limits<double>::infinity();
+        float bestCloseRel = 0.0f;
+        float bestCloseTod = 0.0f;
+
+        bool foundFar = false;
+        double bestFarD2 = std::numeric_limits<double>::infinity();
+        float bestFarRel = 0.0f;
+        float bestFarTod = 0.0f;
+
+        for (const TrackEntry &te : entries) {
+            float relT = 0.0f;
+            double d2 = 0.0;
+            if (!closestPointOnTrack(te, pw.worldPos, maxSpatialMerc, &relT, &d2))
+                continue;
+
+            float tod = te.timeOffsetSec + relT;
+            if (d2 <= closeTieMerc2) {
+                qint64 timeGap = std::numeric_limits<qint64>::max();
+                if (pw.hasTime && te.t0 > 0) {
+                    timeGap = (te.t0 >= pw.epochTime) ? (te.t0 - pw.epochTime)
+                                                      : (pw.epochTime - te.t0);
+                }
+                if (!foundCloseTie ||
+                    timeGap < bestCloseTimeGap ||
+                    (timeGap == bestCloseTimeGap && d2 < bestCloseD2))
+                {
+                    foundCloseTie = true;
+                    bestCloseTimeGap = timeGap;
+                    bestCloseD2 = d2;
+                    bestCloseRel = relT;
+                    bestCloseTod = tod;
+                }
+            } else if (!foundCloseTie && (!foundFar || d2 < bestFarD2)) {
+                foundFar = true;
+                bestFarD2 = d2;
+                bestFarRel = relT;
+                bestFarTod = tod;
+            }
+        }
+
+        if (foundCloseTie) {
+            pw.hasMatchedTrackTime = true;
+            pw.matchedRelTime = bestCloseRel;
+            pw.matchedTodSeconds = bestCloseTod;
+        } else if (foundFar) {
+            pw.hasMatchedTrackTime = true;
+            pw.matchedRelTime = bestFarRel;
+            pw.matchedTodSeconds = bestFarTod;
         }
     }
 }
@@ -994,6 +1198,7 @@ TrackLayer::_drawWaypoints(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
 
     const bool syncToPlayback = GLUtil::waypointSyncToPlayback();
     const bool fadeWithComet = GLUtil::waypointFadeWithComet();
+    const bool showUnmatched = GLUtil::waypointShowUnmatched();
     const double fadeSec = cometFadeSeconds();
     const double mapSec = timeCtx.getMapSeconds();
     const bool standalone = isWaypointOnly();
@@ -1003,22 +1208,29 @@ TrackLayer::_drawWaypoints(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
 
     for (const ProjectedWaypoint &pw : _projectedWaypoints) {
         double appearTime = 0.0;
+        bool isSynced = true;
         if (standalone) {
-            if (syncToPlayback && _hasLoadedTrackSiblings && !pw.hasMatchedTrackTime)
-                continue;
-            if (_timeOfDayMode)
-                appearTime = pw.hasTime ? double(pw.localTodSeconds) : 0.0;
-            else
+            if (syncToPlayback && _hasLoadedTrackSiblings && !pw.hasMatchedTrackTime) {
+                if (!showUnmatched)
+                    continue;
+                isSynced = false;
+                appearTime = 0.0;
+            } else if (_timeOfDayMode) {
+                appearTime = pw.hasMatchedTrackTime
+                    ? double(pw.matchedTodSeconds)
+                    : (pw.hasTime ? double(pw.localTodSeconds) : 0.0);
+            } else {
                 appearTime = pw.hasMatchedTrackTime ? double(pw.matchedRelTime) : 0.0;
+            }
         } else {
             appearTime = double(pw.relTime) + (_timeOfDayMode ? double(_timeOffsetSeconds) : 0.0);
         }
 
-        if (syncToPlayback && mapSec < appearTime)
+        if (syncToPlayback && isSynced && mapSec < appearTime)
             continue;
 
         float alpha = 1.0f;
-        if (fadeWithComet && syncToPlayback && fadeSec > 0.0) {
+        if (fadeWithComet && syncToPlayback && isSynced && fadeSec > 0.0) {
             double age = mapSec - appearTime;
             if (age >= fadeSec)
                 continue;

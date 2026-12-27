@@ -128,13 +128,16 @@ Once the current build on `master` compiles green and is verified by Milan, cand
 ## 7. Current State & Immediate Checklist for AI Studio Build
 
 - **Ready to Push & Build on GitHub Actions (`sindark/RunParticlesPlusBuildMode`):**
-  - **GaiaGPS-Style Coloured Circle Waypoint Badges (`src/GLUtil.h/.cpp`, `src/TrackLayer.h/.cpp`, `src/MainWindow.cpp`):**
-    - Renders every waypoint emoji inside a crisp white circular GaiaGPS-style badge with a bold category-coloured ring and soft outer rim/shadow (`uMarkerType == 5` in the instanced fragment shader, toggled via `Waypoint Markers → Show Coloured Circles Around Waypoints (GaiaGPS Style)`, default ON) so markers read clearly over dark satellite imagery and light maps alike.
-    - Classifies ring colours automatically following Milan's conventions (since GaiaGPS does not write ring colours into GPX XML): **Established anchors (`💐`)**: Blue = includes Common Milkweed, Red = everything else; **Planting sites (`👣`)**: Green = commercial seeds, Orange = gifted or field-collected seeds, Purple = Assisted Dispersal of Common Milkweed.
-  - **Clean Separate Waypoint Import (`src/GpxHandler.h/.cpp`, `src/TrackFileReader.h/.cpp`, `src/commands/AddLayersCommand.h/.cpp`, `src/MainWindow.h/.cpp`):**
-    - Track GPX files loaded via `File → Add Track Files...` ignore any embedded `<wpt>` tags (preventing GaiaGPS's auto-attached nearby waypoints from cluttering the map), while pure waypoint-only GPX files (0 `<trk>`) still import as standalone waypoint layers.
-    - Added **`File → Add Waypoint Files...`** and **`Waypoint Markers → Import Waypoint GPX File(s)...`** (`waypointsOnly = true`), which import strictly `<wpt>` elements from chosen waypoint GPX files (ignoring any stray `<trk>` in folder exports such as `planting-sites.gpx`) with full Undo/Redo support.
+  - **Missing Waypoints Fix — Reliable GPX Timestamp Parsing & 3-Tier Track Matching (`src/Util.cpp`, `src/TrackLayer.h/.cpp`, `src/GLUtil.h/.cpp`, `src/MainWindow.cpp`):**
+    - Fixed `Util::parseTime()` (previously used uninitialized `struct tm` and strict `strptime("%Y-%m-%dT%H:%M:%SZ")`, failing on fractional seconds `.000Z` or timezone offsets) to parse ISO-8601 via `QDateTime::fromString(Qt::ISODateWithMs / Qt::ISODate)` with zero-initialized fallback.
+    - Upgraded `TrackLayer::matchStandaloneWaypointsToTracks()` to 3-tier syncing:
+      1. **Direct UTC timestamp match** (`±10 min`, spatially verified within `1 km`).
+      2. **Local-timezone-shifted timestamp match** (fixes `.fit` files shifted to local time by `FitFileReader`, spatially verified within `350 m`).
+      3. **Spatial proximity corridor fallback** (finds the closest passing track segment within `250 m` via projected AABB pre-filtering and exact point-to-segment interpolation, ensuring waypoints along visible tracks always appear when a track passes them even if recording was paused, edited later, or from another session).
+    - Synced `matchedTodSeconds` directly to the matched track's `timeOffsetSec + relTime` so 24-Hour Clock Mode matches moving markers accurately across GPX, `.fit`, and spatially matched tracks.
+    - Added **`Waypoint Markers → Show Unmatched Waypoints (No Nearby Track)`** (persisted under `"waypoints/showUnmatched"`) and updated the menu status readout to report `Waypoints loaded: N (M synced to tracks)`.
 - **Previously Built & Verified on macOS (`sindark/RunParticlesPlusBuildMode`):**
+  - **GaiaGPS-Style Coloured Circle Waypoint Badges & Clean Separate Waypoint Import** (`Add Waypoint Files...`, ignoring GaiaGPS auto-attached `<wpt>` tags in track files, white badges with category-coloured rings)
   - **GPX Waypoint Markers & Imported Emoji Support** (`Use Emoji from Imported GPX File`, dynamic Apple Color Emoji sprite caching, `Waypoint Markers` menu, playback/24-hour sync)
   - **App Icon Fix & Organic Track Redesign (`xcode/RunParticles.pro`, `resources/make_icon.swift`)**
   - **24-Hour Clock ("Time-of-Day") Mode & On-Map Local Clock**
@@ -144,4 +147,4 @@ Once the current build on `master` compiles green and is verified by Milan, cand
   - **Gap-Preserving LOD Simplification (`1000 m` default gap threshold)**
 - **Immediate Next Steps:**
   1. Push this commit to `sindark/RunParticlesPlusBuildMode` via AI Studio's GitHub button and download the new `RunParticlesPlus-macOS.zip` from the **Actions** tab.
-  2. Load your track GPX files via `File → Add Track Files...` (now free of unwanted GaiaGPS auto-attached waypoints), then import your chosen waypoint collections via `Waypoint Markers → Import Waypoint GPX File(s)...` (or `File → Add Waypoint Files...`).
+  2. Open your tracks and `planting-sites.gpx` — previously missing clusters (such as Hwy 7 south of CN MacMillan Yard and Bathurst/Yonge at Hwy 407) should now appear cleanly as the tracks pass through them. Check the `Waypoint Markers` menu status line to verify how many waypoints synced, or toggle `Show Unmatched Waypoints (No Nearby Track)` if you also want sites with no nearby track shown.

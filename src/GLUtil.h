@@ -64,7 +64,8 @@ namespace GLUtil
 
     void setWaypointMarkerSettings(WaypointMarkerType type, float sizeScale,
                                    bool syncToPlayback, bool fadeWithComet,
-                                   bool showRing = true);
+                                   bool showRing = true,
+                                   bool showUnmatched = false);
 
     WaypointMarkerType waypointMarkerType();
 
@@ -75,6 +76,8 @@ namespace GLUtil
     bool waypointFadeWithComet();
 
     bool waypointShowRing();
+
+    bool waypointShowUnmatched();
 
     void beginWaypointBatch(const ViewCtx &viewCtx);
 

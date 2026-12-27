@@ -335,7 +335,7 @@ namespace {
         QSettings qs;
         s_markerType = static_cast<GLUtil::MarkerType>(
             qs.value("markers/type", int(GLUtil::MarkerType::ClassicDot)).toInt());
-        s_markerSizeScale = qBound(0.4f, qs.value("markers/sizeScale", 1.0f).toFloat(), 5.0f);
+        s_markerSizeScale = qBound(0.2f, qs.value("markers/sizeScale", 1.0f).toFloat(), 5.0f);
     }
 
     bool s_inCircleBatch = false;
@@ -355,6 +355,7 @@ namespace {
     bool s_waypointSyncToPlayback = true;
     bool s_waypointFadeWithComet = false;
     bool s_waypointShowRing = true;
+    bool s_waypointShowUnmatched = false;
 
     bool s_inWaypointBatch = false;
     MapPoint s_wptBatchW2C(0., 0.);
@@ -377,10 +378,11 @@ namespace {
             rawType = int(GLUtil::WaypointMarkerType::FromGpxFile);
         }
         s_waypointType = static_cast<GLUtil::WaypointMarkerType>(rawType);
-        s_waypointSizeScale = qBound(0.4f, qs.value("waypoints/sizeScale", 1.0f).toFloat(), 5.0f);
+        s_waypointSizeScale = qBound(0.2f, qs.value("waypoints/sizeScale", 1.0f).toFloat(), 5.0f);
         s_waypointSyncToPlayback = qs.value("waypoints/syncToPlayback", true).toBool();
         s_waypointFadeWithComet = qs.value("waypoints/fadeWithComet", false).toBool();
         s_waypointShowRing = qs.value("waypoints/showRing", true).toBool();
+        s_waypointShowUnmatched = qs.value("waypoints/showUnmatched", false).toBool();
     }
 
     void drawFallbackWaypointVector(QPainter &p, GLUtil::WaypointMarkerType type)
@@ -710,7 +712,7 @@ GLUtil::setMarkerSettings(MarkerType type, float sizeScale)
 {
     s_markerLoaded = true;
     s_markerType = type;
-    s_markerSizeScale = qBound(0.4f, sizeScale, 5.0f);
+    s_markerSizeScale = qBound(0.2f, sizeScale, 5.0f);
 }
 
 GLUtil::MarkerType
@@ -965,14 +967,15 @@ GLUtil::waypointRingColour(const QString &name,
 void
 GLUtil::setWaypointMarkerSettings(WaypointMarkerType type, float sizeScale,
                                   bool syncToPlayback, bool fadeWithComet,
-                                  bool showRing)
+                                  bool showRing, bool showUnmatched)
 {
     s_waypointSettingsLoaded = true;
     s_waypointType = type;
-    s_waypointSizeScale = qBound(0.4f, sizeScale, 5.0f);
+    s_waypointSizeScale = qBound(0.2f, sizeScale, 5.0f);
     s_waypointSyncToPlayback = syncToPlayback;
     s_waypointFadeWithComet = fadeWithComet;
     s_waypointShowRing = showRing;
+    s_waypointShowUnmatched = showUnmatched;
 }
 
 GLUtil::WaypointMarkerType
@@ -1008,6 +1011,13 @@ GLUtil::waypointShowRing()
 {
     ensureWaypointSettingsLoaded();
     return s_waypointShowRing;
+}
+
+bool
+GLUtil::waypointShowUnmatched()
+{
+    ensureWaypointSettingsLoaded();
+    return s_waypointShowUnmatched;
 }
 
 void

@@ -91,11 +91,17 @@ public:
 
     int waypointCount() const;
 
+    int matchedWaypointCount() const;
+
     bool isWaypointOnly() const;
 
     qint64 startEpoch() const;
 
     qint64 endEpoch() const;
+
+    const Path& hiResPath() const { return _path_hi; }
+
+    float timeOffsetSeconds() const { return _timeOffsetSeconds; }
 
     void matchStandaloneWaypointsToTracks(const QList<TrackLayerPtr> &trackLayers);
 
@@ -139,6 +145,8 @@ protected:
         bool hasTime;
         bool hasMatchedTrackTime;
         float matchedRelTime;
+        float matchedTodSeconds;
+        float mercScale;
         QString name;
         QString emoji;
         QVector4D ringColor;
