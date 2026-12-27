@@ -58,7 +58,8 @@ public:
     MainWindow(QWidget * parent = 0, Qt::WindowFlags flags = Qt::WindowFlags());
     ~MainWindow();
 
-    LoadTrackLayerRequestPtr loadTrackFile(const QString &trackFilePath);
+    LoadTrackLayerRequestPtr loadTrackFile(const QString &trackFilePath,
+                                           bool waypointsOnly = false);
     bool loadMapFile(const QString &path);
     QList<LayerPtr> addLayersFromTracks(const QString &path, QList<Track*> &tracks);
     bool addLayer(LayerPtr layer);
@@ -85,6 +86,8 @@ public slots:
     void slotNewMap();
     void slotAddLayers();
     void slotAddLayers(const QStringList &paths);
+    void slotAddWaypointFiles();
+    void slotAddWaypointFiles(const QStringList &paths);
     void slotRemoveLayers(const QList<LayerId> &layerIds);
     void slotPlaybackRateChanged(double newRate);
     void slotTimeChanged(double mapSeconds);
@@ -165,6 +168,7 @@ protected:
 
     QAction *_newMapAction;
     QAction *_addLayerAction;
+    QAction *_addWaypointFilesAction;
     QAction *_openMapFileAction;
     QAction *_saveAsMapFileAction;
     QAction *_saveMapFileAction;

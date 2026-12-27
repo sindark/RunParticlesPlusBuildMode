@@ -183,10 +183,19 @@ static void setupMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, QObject *par
     });
 }
 
-static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, QObject *parent)
+static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, MainWindow *parent)
 {
     QMenu *wptMenu = menuBar->addMenu("Waypoint Markers");
     wptMenu->setToolTipsVisible(true);
+
+    QAction *importWptAct = new QAction("Import Waypoint GPX File(s)...", parent);
+    importWptAct->setToolTip(
+        "Import waypoints from dedicated GPX file(s), ignoring any tracks inside those files. "
+        "Track files loaded via Add Track Files do not import auto-attached GaiaGPS waypoints.");
+    QObject::connect(importWptAct, &QAction::triggered,
+                     parent, QOverload<>::of(&MainWindow::slotAddWaypointFiles));
+    wptMenu->addAction(importWptAct);
+    wptMenu->addSeparator();
 
     QActionGroup *typeGroup = new QActionGroup(parent);
     typeGroup->setExclusive(true);
@@ -195,6 +204,7 @@ static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, 
     float currentScale = GLUtil::waypointSizeScale();
     bool currentSync = GLUtil::waypointSyncToPlayback();
     bool currentFade = GLUtil::waypointFadeWithComet();
+    bool currentRing = GLUtil::waypointShowRing();
 
     QAction *fromGpxAct = new QAction("Use Emoji from Imported GPX File", parent);
     fromGpxAct->setCheckable(true);
@@ -219,7 +229,7 @@ static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, 
         { GLUtil::WaypointMarkerType::Camera,     QString::fromUtf8("\xF0\x9F\x93\xB7 Camera") },
         { GLUtil::WaypointMarkerType::Pin,        QString::fromUtf8("\xF0\x9F\x93\x8D Map Pin") },
         { GLUtil::WaypointMarkerType::Star,       QString::fromUtf8("\xE2\xAD\x90 Star") },
-        { GLUtil::WaypointMarkerType::ClassicDot, QString("Classic Dot (Track-Coloured)") },
+        { GLUtil::WaypointMarkerType::ClassicDot, QString("Classic Dot (Category-Coloured)") },
         { GLUtil::WaypointMarkerType::None,       QString("None (Hide Waypoints)") }
     };
     for (const auto &item : items) {
@@ -240,11 +250,31 @@ static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, 
         GLUtil::setWaypointMarkerSettings(t,
                                           GLUtil::waypointSizeScale(),
                                           GLUtil::waypointSyncToPlayback(),
-                                          GLUtil::waypointFadeWithComet());
+                                          GLUtil::waypointFadeWithComet(),
+                                          GLUtil::waypointShowRing());
         glWidget->update();
     });
 
     wptMenu->addSeparator();
+    QAction *ringAct = new QAction("Show Coloured Circles Around Waypoints (GaiaGPS Style)", parent);
+    ringAct->setCheckable(true);
+    ringAct->setChecked(currentRing);
+    ringAct->setToolTip(
+        "Draw each emoji inside a crisp white GaiaGPS-style circular badge with a coloured ring:\n"
+        "• Established anchors: Blue = Common Milkweed, Red = everything else.\n"
+        "• Planting sites: Green = commercial seeds, Orange = gifted/field-collected, "
+        "Purple = Assisted Dispersal of Common Milkweed.");
+    QObject::connect(ringAct, &QAction::toggled, parent, [glWidget](bool enabled) {
+        QSettings().setValue("waypoints/showRing", enabled);
+        GLUtil::setWaypointMarkerSettings(GLUtil::waypointMarkerType(),
+                                          GLUtil::waypointSizeScale(),
+                                          GLUtil::waypointSyncToPlayback(),
+                                          GLUtil::waypointFadeWithComet(),
+                                          enabled);
+        glWidget->update();
+    });
+    wptMenu->addAction(ringAct);
+
     QMenu *sizeMenu = wptMenu->addMenu("Waypoint Marker Size");
     QActionGroup *sizeGroup = new QActionGroup(parent);
     sizeGroup->setExclusive(true);
@@ -283,7 +313,8 @@ static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, 
         GLUtil::setWaypointMarkerSettings(GLUtil::waypointMarkerType(),
                                           s,
                                           GLUtil::waypointSyncToPlayback(),
-                                          GLUtil::waypointFadeWithComet());
+                                          GLUtil::waypointFadeWithComet(),
+                                          GLUtil::waypointShowRing());
         glWidget->update();
     });
 
@@ -299,7 +330,8 @@ static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, 
         GLUtil::setWaypointMarkerSettings(GLUtil::waypointMarkerType(),
                                           GLUtil::waypointSizeScale(),
                                           enabled,
-                                          GLUtil::waypointFadeWithComet());
+                                          GLUtil::waypointFadeWithComet(),
+                                          GLUtil::waypointShowRing());
         glWidget->update();
     });
     wptMenu->addAction(syncAct);
@@ -315,12 +347,25 @@ static QAction* setupWaypointMarkersMenu(QMenuBar *menuBar, GLWidget *glWidget, 
         GLUtil::setWaypointMarkerSettings(GLUtil::waypointMarkerType(),
                                           GLUtil::waypointSizeScale(),
                                           GLUtil::waypointSyncToPlayback(),
-                                          enabled);
+                                          enabled,
+                                          GLUtil::waypointShowRing());
         glWidget->update();
     });
     wptMenu->addAction(fadeAct);
 
     wptMenu->addSeparator();
+    QAction *anchorKeyAct = new QAction(
+        QString::fromUtf8("Anchors (\xF0\x9F\x92\x90): Blue = Common Milkweed, Red = Other"),
+        parent);
+    anchorKeyAct->setEnabled(false);
+    wptMenu->addAction(anchorKeyAct);
+
+    QAction *plantingKeyAct = new QAction(
+        QString::fromUtf8("Plantings (\xF0\x9F\x91\xA3): Green = Commercial, Orange = Gifted/Field, Purple = Assisted Dispersal"),
+        parent);
+    plantingKeyAct->setEnabled(false);
+    wptMenu->addAction(plantingKeyAct);
+
     QAction *statusAct = new QAction("No waypoints in loaded files", parent);
     statusAct->setEnabled(false);
     wptMenu->addAction(statusAct);
@@ -914,12 +959,14 @@ MainWindow::MainWindow(QWidget * parent,
     QMenu *_fileMenu = _menuBar->addMenu("File");
     _newMapAction = new QAction("&New Map", this);
     _addLayerAction = new QAction("&Add Track Files...", this);
+    _addWaypointFilesAction = new QAction("Add Waypoint Files...", this);
     _openMapFileAction = new QAction("&Open Map...", this);
     _saveAsMapFileAction = new QAction("Save Map As...", this);
     _saveMapFileAction = new QAction("&Save Map", this);
     _fileMenu->addAction(_newMapAction);
     _fileMenu->addSeparator();
     _fileMenu->addAction(_addLayerAction);
+    _fileMenu->addAction(_addWaypointFilesAction);
     _recentLayersMenu = new QMenu("Add recent track file");
     _clearRecentLayersMenuAction = new QAction("Clear menu", this);
     connect(_clearRecentLayersMenuAction, &QAction::triggered,
@@ -951,6 +998,8 @@ MainWindow::MainWindow(QWidget * parent,
             this, SLOT(slotSaveMapFileAs()));
     connect(_addLayerAction, SIGNAL(triggered(bool)),
             this, SLOT(slotAddLayers()));
+    connect(_addWaypointFilesAction, &QAction::triggered,
+            this, QOverload<>::of(&MainWindow::slotAddWaypointFiles));
     connect(_showExportImagesDialogAction, SIGNAL(triggered(bool)),
             _exportImageDialog, SLOT(show()));
 
@@ -2747,10 +2796,10 @@ MainWindow::_setupShortcuts()
 }
 
 LoadTrackLayerRequestPtr
-MainWindow::loadTrackFile(const QString &trackFilePath)
+MainWindow::loadTrackFile(const QString &trackFilePath, bool waypointsOnly)
 {
     LoadTrackLayerRequestPtr myReq = std::make_shared<LoadTrackLayerRequest>();
-    myReq->loadRequest = _trackFileReader->readDeferred(trackFilePath);
+    myReq->loadRequest = _trackFileReader->readDeferred(trackFilePath, waypointsOnly);
     _pendingTrackLoadRequests[myReq->loadRequest] = myReq;
     return myReq;
 }
@@ -3095,7 +3144,29 @@ MainWindow::slotAddLayers()
 void
 MainWindow::slotAddLayers(const QStringList &paths)
 {
-    QUndoCommand *cmd = new AddLayersCommand(this, paths);
+    QUndoCommand *cmd = new AddLayersCommand(this, paths, false);
+    _undoStack->push(cmd);
+    if (!paths.empty())
+        _lastLayerPathAdded = paths.last();
+}
+
+void
+MainWindow::slotAddWaypointFiles()
+{
+    QStringList paths = QFileDialog::getOpenFileNames(
+        this,
+        "Select waypoint GPX files (.gpx)",
+        QString(),
+        "GPX Waypoint Files (*.gpx)");
+    if (!paths.isEmpty()) {
+        slotAddWaypointFiles(paths);
+    }
+}
+
+void
+MainWindow::slotAddWaypointFiles(const QStringList &paths)
+{
+    QUndoCommand *cmd = new AddLayersCommand(this, paths, true);
     _undoStack->push(cmd);
     if (!paths.empty())
         _lastLayerPathAdded = paths.last();

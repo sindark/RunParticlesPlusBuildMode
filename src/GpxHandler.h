@@ -15,7 +15,7 @@ class GpxHandler
 
 public:
 
-    GpxHandler(QList<Track*>*);
+    GpxHandler(QList<Track*>*, bool waypointsOnly = false);
     
     /* stream reader parser */
     bool parse(QFile *gpxFile);
@@ -25,6 +25,7 @@ public:
 protected:
     
     QList<Track*> *_tracks;
+    bool _waypointsOnly;
     int _trkSegCount;
     bool _markSegmentBreak;
     

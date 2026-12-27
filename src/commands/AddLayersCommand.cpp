@@ -13,10 +13,12 @@
 
 AddLayersCommand::AddLayersCommand(MainWindow *mainWindow,
                                    QStringList layerPaths,
+                                   bool waypointsOnly,
                                    QUndoCommand *parent)
     : QUndoCommand(parent),
     _mainWindow(mainWindow),
     _layerPaths(layerPaths),
+    _waypointsOnly(waypointsOnly),
     _sentinel(0)
 {
     
@@ -29,7 +31,7 @@ AddLayersCommand::redo()
     _sentinel = Layer::getLastId();
     if (_loadRequests.empty()) {
         foreach(path, _layerPaths) {
-            LoadTrackLayerRequestPtr myReq = _mainWindow->loadTrackFile(path);
+            LoadTrackLayerRequestPtr myReq = _mainWindow->loadTrackFile(path, _waypointsOnly);
             _loadRequests.append(myReq);
         }
     } else {

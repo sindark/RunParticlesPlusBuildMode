@@ -64,8 +64,12 @@ It is designed to load and smoothly animate large personal GPS archives (thousan
 - **Track Markers:**
   - `Classic Dot (With Rim)`, `Soft Glowing Spark`, `Diamond`, `Union Flow Dutch Bike (Cobalt Blue)` (custom 128×128 sprite flipping with travel direction), `Walker`, and `None (Trails Only)`, with adjustable `Marker Size` (`0.7x–3.0x`).
 - **Waypoint Markers:**
-  - Parses GPX `<wpt>` waypoints (embedded inside walk/ride GPX files, in standalone waypoint GPX collections, or in mixed GaiaGPS folder exports) and reveals them at the exact moment the path that laid them down reaches each point (including 24-Hour Clock Mode and optional comet-tail fade).
-  - Defaults to **`Use Emoji from Imported GPX File`**, copying each waypoint's emoji directly from its GPX `<sym>` tag (including GaiaGPS `emoji-👣`, `emoji-💐`, `emoji-📓`, `emoji-🌳`, `emoji-🎨`, `emoji-💧`, `emoji-🥥`, or any bare Unicode emoji, falling back to `🌱`), or lets you override all waypoints with `🌱 Seedling`, `💐 Bouquet`, `👣 Footprints`, `🦋 Butterfly`, `📷 Camera`, `📍 Map Pin`, `⭐ Star`, `Classic Dot (Track-Coloured)`, or `None (Hide Waypoints)`, with adjustable `Waypoint Marker Size` (`0.7x–3.0x`).
+  - Imports waypoints cleanly from dedicated waypoint GPX files via **`File → Add Waypoint Files...`** or **`Waypoint Markers → Import Waypoint GPX File(s)...`** (or pure waypoint-only GPX files), while deliberately ignoring GaiaGPS's auto-attached `<wpt>` tags inside regular track GPX files so unwanted icons never clutter the map.
+  - Matches imported waypoints to your loaded walks and rides by timestamp and reveals them at the exact moment each path lays them down (including 24-Hour Clock Mode and optional comet-tail fade).
+  - Emulates GaiaGPS with high-contrast white circular badges and bold category-coloured rings (**`Show Coloured Circles Around Waypoints (GaiaGPS Style)`**, on by default):
+    - **Established anchors (`💐`):** Blue = includes Common Milkweed, Red = everything else.
+    - **Planting sites (`👣`):** Green = commercial seeds, Orange = gifted or field-collected seeds, Purple = Assisted Dispersal of Common Milkweed.
+  - Defaults to **`Use Emoji from Imported GPX File`**, copying each waypoint's emoji directly from its GPX `<sym>` tag (falling back to `🌱`), or lets you override all waypoints with `🌱 Seedling`, `💐 Bouquet`, `👣 Footprints`, `🦋 Butterfly`, `📷 Camera`, `📍 Map Pin`, `⭐ Star`, `Classic Dot (Category-Coloured)`, or `None (Hide Waypoints)`, with adjustable `Waypoint Marker Size` (`0.7x–3.0x`).
 
 ### 9. Framing & Window Management
 - Default startup view centred on Toronto from the Lakeshore to the Beltline Trail, plus `View → Centre on Toronto`.

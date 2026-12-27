@@ -391,6 +391,7 @@ TrackLayer::project(const Projection &projection)
             pw.localTodSeconds = 0.0f;
             pw.name = wpt.name;
             pw.emoji = GLUtil::extractWaypointEmoji(wpt.symbol);
+            pw.ringColor = GLUtil::waypointRingColour(wpt.name, wpt.symbol, _track->name);
 
             if (wpt.hasTime) {
                 QTime lt = QDateTime::fromSecsSinceEpoch(wpt.time).time();
@@ -998,11 +999,6 @@ TrackLayer::_drawWaypoints(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
     const bool standalone = isWaypointOnly();
     const bool selected = viewCtx.isSelected(id());
 
-    QVector4D baseCol = selected
-        ? (_whiteBg ? QVector4D(0.12f, 0.12f, 0.12f, 1.f)
-                    : QVector4D(1.f, 1.f, 1.f, 1.f))
-        : QVector4D(_trackColor.r, _trackColor.g, _trackColor.b, 1.f);
-
     float radius = float(viewCtx.getResolution() * (selected ? 7.5 : 6.0));
 
     for (const ProjectedWaypoint &pw : _projectedWaypoints) {
@@ -1041,7 +1037,7 @@ TrackLayer::_drawWaypoints(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
             }
         }
 
-        QVector4D col(baseCol.x(), baseCol.y(), baseCol.z(), alpha);
+        QVector4D col(pw.ringColor.x(), pw.ringColor.y(), pw.ringColor.z(), alpha);
         if (GLUtil::inWaypointBatch()) {
             GLUtil::queueWaypoint(pw.worldPos.x, pw.worldPos.y, radius, col, pw.emoji);
         } else {

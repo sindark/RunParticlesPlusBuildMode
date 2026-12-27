@@ -58,8 +58,13 @@ namespace GLUtil
 
     QString extractWaypointEmoji(const QString &symbol);
 
+    QVector4D waypointRingColour(const QString &name,
+                                 const QString &symbol,
+                                 const QString &layerName);
+
     void setWaypointMarkerSettings(WaypointMarkerType type, float sizeScale,
-                                   bool syncToPlayback, bool fadeWithComet);
+                                   bool syncToPlayback, bool fadeWithComet,
+                                   bool showRing = true);
 
     WaypointMarkerType waypointMarkerType();
 
@@ -68,6 +73,8 @@ namespace GLUtil
     bool waypointSyncToPlayback();
 
     bool waypointFadeWithComet();
+
+    bool waypointShowRing();
 
     void beginWaypointBatch(const ViewCtx &viewCtx);
 

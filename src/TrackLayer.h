@@ -141,6 +141,7 @@ protected:
         float matchedRelTime;
         QString name;
         QString emoji;
+        QVector4D ringColor;
     };
 
     struct PathMesh {

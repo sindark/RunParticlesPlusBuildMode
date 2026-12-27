@@ -15,6 +15,7 @@
 #include <QPainterPath>
 #include <QPair>
 #include <QPen>
+#include <QRegularExpression>
 #include <QSettings>
 
 #include <algorithm>
@@ -353,6 +354,7 @@ namespace {
     float s_waypointSizeScale = 1.0f;
     bool s_waypointSyncToPlayback = true;
     bool s_waypointFadeWithComet = false;
+    bool s_waypointShowRing = true;
 
     bool s_inWaypointBatch = false;
     MapPoint s_wptBatchW2C(0., 0.);
@@ -378,6 +380,7 @@ namespace {
         s_waypointSizeScale = qBound(0.4f, qs.value("waypoints/sizeScale", 1.0f).toFloat(), 5.0f);
         s_waypointSyncToPlayback = qs.value("waypoints/syncToPlayback", true).toBool();
         s_waypointFadeWithComet = qs.value("waypoints/fadeWithComet", false).toBool();
+        s_waypointShowRing = qs.value("waypoints/showRing", true).toBool();
     }
 
     void drawFallbackWaypointVector(QPainter &p, GLUtil::WaypointMarkerType type)
@@ -522,42 +525,12 @@ namespace {
 
         if (minX <= maxX && minY <= maxY) {
             QImage cropped = canvas.copy(minX, minY, maxX - minX + 1, maxY - minY + 1);
-            QImage scaled = cropped.scaled(104, 104, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            QImage scaled = cropped.scaled(112, 112, Qt::KeepAspectRatio, Qt::SmoothTransformation);
             int drawX = (128 - scaled.width()) / 2;
             int drawY = (128 - scaled.height()) / 2;
 
-            // Subtle light contour halo (keeps dark glyphs like 👣 visible on dark aerial maps)
-            QImage lightHalo(scaled.size(), QImage::Format_ARGB32_Premultiplied);
-            lightHalo.fill(Qt::transparent);
-            {
-                QPainter lp(&lightHalo);
-                lp.drawImage(0, 0, scaled);
-                lp.setCompositionMode(QPainter::CompositionMode_SourceIn);
-                lp.fillRect(lightHalo.rect(), QColor(255, 255, 255, 190));
-            }
-
-            // Subtle dark drop shadow (keeps bright glyphs crisp on light/white maps)
-            QImage darkShadow(scaled.size(), QImage::Format_ARGB32_Premultiplied);
-            darkShadow.fill(Qt::transparent);
-            {
-                QPainter dp(&darkShadow);
-                dp.drawImage(0, 0, scaled);
-                dp.setCompositionMode(QPainter::CompositionMode_SourceIn);
-                dp.fillRect(darkShadow.rect(), QColor(0, 0, 0, 175));
-            }
-
             QPainter fp(&finalImg);
             fp.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            fp.setOpacity(0.18);
-            fp.drawImage(drawX - 2, drawY, lightHalo);
-            fp.drawImage(drawX + 2, drawY, lightHalo);
-            fp.drawImage(drawX, drawY - 2, lightHalo);
-            fp.drawImage(drawX, drawY + 2, lightHalo);
-
-            fp.setOpacity(0.26);
-            fp.drawImage(drawX, drawY + 3, darkShadow);
-
-            fp.setOpacity(1.0);
             fp.drawImage(drawX, drawY, scaled);
             fp.end();
         } else {
@@ -649,6 +622,32 @@ namespace {
             "            fragColor = vec4(tinted, tex.a * vColor.a);\n"
             "        } else {\n"
             "            fragColor = vec4(tex.rgb, tex.a * vColor.a);\n"
+            "        }\n"
+            "    } else if (uMarkerType == 5) {\n"
+            "        // GaiaGPS-style white circular badge with bold coloured ring + centred emoji\n"
+            "        float dist = length(vLocal);\n"
+            "        if (dist > 1.0) discard;\n"
+            "        float shadowDist = length(vLocal - vec2(0.0, -0.05));\n"
+            "        float shadowAlpha = (1.0 - smoothstep(0.84, 1.0, shadowDist)) * 0.34;\n"
+            "        float badgeMask = 1.0 - smoothstep(0.89, 0.93, dist);\n"
+            "        if (badgeMask < 0.005) {\n"
+            "            if (shadowAlpha < 0.01) discard;\n"
+            "            fragColor = vec4(0.0, 0.0, 0.0, shadowAlpha * vColor.a);\n"
+            "        } else {\n"
+            "            float innerWhiteMask = 1.0 - smoothstep(0.62, 0.66, dist);\n"
+            "            float outerWhiteMask = smoothstep(0.80, 0.84, dist);\n"
+            "            float subtleEdge = smoothstep(0.87, 0.92, dist);\n"
+            "            vec3 badgeRgb = mix(vColor.rgb, vec3(1.0), clamp(innerWhiteMask + outerWhiteMask, 0.0, 1.0));\n"
+            "            badgeRgb = mix(badgeRgb, vec3(0.22, 0.25, 0.30), subtleEdge * 0.45);\n"
+            "            vec2 eLocal = vLocal / 0.56;\n"
+            "            if (abs(eLocal.x) <= 1.0 && abs(eLocal.y) <= 1.0) {\n"
+            "                vec2 uv = vec2(0.5 + 0.5 * eLocal.x, 0.5 - 0.5 * eLocal.y);\n"
+            "                vec4 tex = texture(uSpriteTex, uv);\n"
+            "                badgeRgb = mix(badgeRgb, tex.rgb, tex.a);\n"
+            "            }\n"
+            "            vec3 finalRgb = mix(vec3(0.0), badgeRgb, badgeMask);\n"
+            "            float finalAlpha = max(badgeMask, shadowAlpha) * vColor.a;\n"
+            "            fragColor = vec4(finalRgb, finalAlpha);\n"
             "        }\n"
             "    } else {\n"
             "        // Classic Dot with crisp dark rim\n"
@@ -832,15 +831,148 @@ GLUtil::extractWaypointEmoji(const QString &symbol)
     return hasSymbolGlyph ? s : QString();
 }
 
+QVector4D
+GLUtil::waypointRingColour(const QString &name,
+                           const QString &symbol,
+                           const QString &layerName)
+{
+    const QString emoji = extractWaypointEmoji(symbol);
+    const QString lowerName = name.toLower();
+    const QString lowerLayer = layerName.toLower();
+
+    static const QString kBouquet    = QString::fromUtf8("\xF0\x9F\x92\x90"); // 💐
+    static const QString kFootprints = QString::fromUtf8("\xF0\x9F\x91\xA3"); // 👣
+    static const QString kWater      = QString::fromUtf8("\xF0\x9F\x92\xA7"); // 💧
+    static const QString kTree       = QString::fromUtf8("\xF0\x9F\x8C\xB3"); // 🌳
+    static const QString kPalette    = QString::fromUtf8("\xF0\x9F\x8E\xA8"); // 🎨
+    static const QString kCoconut    = QString::fromUtf8("\xF0\x9F\xA5\xA5"); // 🥥
+    static const QString kNotebook   = QString::fromUtf8("\xF0\x9F\x93\x93"); // 📓
+
+    static const QRegularExpression kPlantingPrefixRe(
+        QStringLiteral("^\\s*(ps[a-z]*|p2[a-z]*)\\s*:"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    const bool hasOtherExplicitEmoji =
+        !emoji.isEmpty() && emoji != kFootprints && emoji != kBouquet;
+
+    const bool isAnchor =
+        (emoji == kBouquet) ||
+        (!hasOtherExplicitEmoji && emoji != kFootprints &&
+         (lowerLayer.contains(QStringLiteral("anchor")) ||
+          lowerLayer.contains(QStringLiteral("garden")) ||
+          lowerLayer.contains(QStringLiteral("official"))));
+
+    const bool isPlanting =
+        !isAnchor && !hasOtherExplicitEmoji &&
+        ((emoji == kFootprints) ||
+         kPlantingPrefixRe.match(name).hasMatch() ||
+         lowerLayer.contains(QStringLiteral("planting")));
+
+    if (isAnchor) {
+        // Blue = includes Common Milkweed; Red = everything else
+        static const QRegularExpression kAnchorCmwRe(
+            QStringLiteral("\\b(cmw|common\\s+milkweed|mw)\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kNonCommonMilkweedRe(
+            QStringLiteral("\\b(butterfly|swamp|whorled|poke|purple|showy|green|wavy)\\s+milkweed\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kAnyMilkweedRe(
+            QStringLiteral("\\bmilkweed\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+
+        bool hasCmw = kAnchorCmwRe.match(lowerName).hasMatch();
+        if (!hasCmw && kAnyMilkweedRe.match(lowerName).hasMatch()) {
+            QString stripped = lowerName;
+            stripped.remove(kNonCommonMilkweedRe);
+            hasCmw = kAnyMilkweedRe.match(stripped).hasMatch();
+        }
+        return hasCmw
+            ? QVector4D(0.11f, 0.44f, 0.92f, 1.0f)  // Blue (Common Milkweed)
+            : QVector4D(0.86f, 0.15f, 0.15f, 1.0f); // Red (Everything else)
+    }
+
+    if (isPlanting) {
+        // Purple = Assisted Dispersal of Common Milkweed (field seed pods -> good habitat)
+        static const QRegularExpression kPurpleDirectRe(
+            QStringLiteral("\\b(ad|assisted\\s+dispersal|dispersed|pod|pods|podworth)\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kCmwWordRe(
+            QStringLiteral("\\b(cmw|mw|milkweed)\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kPurpleCmwContextRe(
+            QStringLiteral("\\b(contents|seed\\s*head|fresh)\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kDirectCountCmwRe(
+            QStringLiteral(":\\s*\\d+\\s+cmw\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+
+        if (kPurpleDirectRe.match(lowerName).hasMatch() ||
+            (kCmwWordRe.match(lowerName).hasMatch() &&
+             kPurpleCmwContextRe.match(lowerName).hasMatch()) ||
+            kDirectCountCmwRe.match(lowerName).hasMatch())
+        {
+            return QVector4D(0.51f, 0.22f, 0.88f, 1.0f); // Purple
+        }
+
+        // Ignore destination habitat phrases ("into BES", "around CMW", etc.)
+        static const QRegularExpression kHabitatSplitRe(
+            QStringLiteral("\\b(into|around|beside|among|amid|in\\s+big|near|by|under|along|across)\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+        QString beforeHabitat = lowerName;
+        QRegularExpressionMatch habMatch = kHabitatSplitRe.match(lowerName);
+        if (habMatch.hasMatch())
+            beforeHabitat = lowerName.left(habMatch.capturedStart());
+
+        // Orange = Gifted or field-collected seeds
+        static const QRegularExpression kOrangeTokensRe(
+            QStringLiteral("\\b(lmw|lcmw|hmw|rmw|wsr|nea|cep|clf|jpw|pc|rc)\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kOrangeSourceRe(
+            QStringLiteral("\\b(field[- ]collected|wild[- ]collected|gifted|donated|home[- ]grown|headwaters|carey|natalia)\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kOrangeLooseRe(
+            QStringLiteral("\\bloose\\s+(mw|cmw|milkweed|hmw|nodding)\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kOrangeSpeciesRe(
+            QStringLiteral("\\b(white\\s+snakeroot|red\\s+columbine|columbine|evening\\s+primrose|primrose|nodding\\s+onion)\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kOrangeBeforeHabRe(
+            QStringLiteral("\\b(cmw\\s+seeds?|milkweed\\s+seeds?|swamp\\s+milkweed)\\b"),
+            QRegularExpression::CaseInsensitiveOption);
+
+        if (kOrangeTokensRe.match(lowerName).hasMatch() ||
+            lowerName.contains(QStringLiteral("r+mw")) ||
+            kOrangeSourceRe.match(lowerName).hasMatch() ||
+            kOrangeLooseRe.match(lowerName).hasMatch() ||
+            kOrangeSpeciesRe.match(lowerName).hasMatch() ||
+            kOrangeBeforeHabRe.match(beforeHabitat).hasMatch())
+        {
+            return QVector4D(0.93f, 0.44f, 0.08f, 1.0f); // Orange
+        }
+
+        return QVector4D(0.08f, 0.62f, 0.30f, 1.0f); // Green (Commercial seeds)
+    }
+
+    if (emoji == kWater)    return QVector4D(0.02f, 0.55f, 0.82f, 1.0f);
+    if (emoji == kTree)     return QVector4D(0.10f, 0.52f, 0.26f, 1.0f);
+    if (emoji == kPalette)  return QVector4D(0.85f, 0.52f, 0.06f, 1.0f);
+    if (emoji == kCoconut)  return QVector4D(0.58f, 0.31f, 0.12f, 1.0f);
+    if (emoji == kNotebook) return QVector4D(0.32f, 0.40f, 0.52f, 1.0f);
+
+    return QVector4D(0.08f, 0.58f, 0.56f, 1.0f); // Teal default
+}
+
 void
 GLUtil::setWaypointMarkerSettings(WaypointMarkerType type, float sizeScale,
-                                  bool syncToPlayback, bool fadeWithComet)
+                                  bool syncToPlayback, bool fadeWithComet,
+                                  bool showRing)
 {
     s_waypointSettingsLoaded = true;
     s_waypointType = type;
     s_waypointSizeScale = qBound(0.4f, sizeScale, 5.0f);
     s_waypointSyncToPlayback = syncToPlayback;
     s_waypointFadeWithComet = fadeWithComet;
+    s_waypointShowRing = showRing;
 }
 
 GLUtil::WaypointMarkerType
@@ -869,6 +1001,13 @@ GLUtil::waypointFadeWithComet()
 {
     ensureWaypointSettingsLoaded();
     return s_waypointFadeWithComet;
+}
+
+bool
+GLUtil::waypointShowRing()
+{
+    ensureWaypointSettingsLoaded();
+    return s_waypointShowRing;
 }
 
 void
@@ -925,6 +1064,9 @@ GLUtil::endWaypointBatch()
     ensureInstancedCirclePipeline();
     QOpenGLFunctions_4_1_Core *f = GLUtil::gl();
 
+    const int emojiShaderMode = s_waypointShowRing ? 5 : 3;
+    const float emojiBoost = s_waypointShowRing ? 2.35f : 1.95f;
+
     if (s_waypointType == WaypointMarkerType::FromGpxFile) {
         std::vector<QPair<QOpenGLTexture*, const std::vector<CircleInstanceData>*>> drawBatches;
         for (auto it = s_waypointBuckets.constBegin(); it != s_waypointBuckets.constEnd(); ++it) {
@@ -942,8 +1084,8 @@ GLUtil::endWaypointBatch()
 
         s_instCircleShader->bind();
         s_instCircleShader->setUniformValue("uProj", s_wptBatchProj);
-        s_instCircleShader->setUniformValue("uSizeScale", s_waypointSizeScale * 1.95f);
-        s_instCircleShader->setUniformValue("uMarkerType", 3);
+        s_instCircleShader->setUniformValue("uSizeScale", s_waypointSizeScale * emojiBoost);
+        s_instCircleShader->setUniformValue("uMarkerType", emojiShaderMode);
         s_instCircleShader->setUniformValue("uSpriteTex", 0);
 
         s_instCircleVao->bind();
@@ -969,8 +1111,8 @@ GLUtil::endWaypointBatch()
     QOpenGLTexture *tex = isDot
         ? nullptr
         : getEmojiTexture(presetEmojiForType(s_waypointType), s_waypointType);
-    int shaderMarkerMode = isDot ? 0 : 3;
-    float baseSpriteBoost = isDot ? 1.0f : 1.95f;
+    int shaderMarkerMode = isDot ? 0 : emojiShaderMode;
+    float baseSpriteBoost = isDot ? 1.0f : emojiBoost;
 
     f->glEnable(GL_BLEND);
     f->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

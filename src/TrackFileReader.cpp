@@ -76,7 +76,7 @@ TrackFileReaderWorker::run() {
         if (!req)
             return;
         std::string whyNot;
-        if (!_reader->read(req->path, req->tracks, &whyNot)) {
+        if (!_reader->read(req->path, req->tracks, &whyNot, req->waypointsOnly)) {
             req->error = QString::fromStdString(whyNot);
             req->status.store(RequestStatusError);
             emit signalError(req);
@@ -127,7 +127,8 @@ TrackFileReader::~TrackFileReader()
 bool
 TrackFileReader::read(const QString &path, 
                       QList<Track*> &tracks,
-                      std::string *whyNot) const
+                      std::string *whyNot,
+                      bool waypointsOnly) const
 {
     bool success = false;
     QFile theFile(path);
@@ -140,7 +141,7 @@ TrackFileReader::read(const QString &path,
     } else if (FitFileReader::IsFitFile(path)) {
         success = _readFit(path, tracks, whyNot);
     } else {
-        success = _readXml(theFile, tracks, whyNot);
+        success = _readXml(theFile, tracks, whyNot, waypointsOnly);
     }
     
     /* Make sure all the tracks return their source file path */
@@ -153,10 +154,11 @@ TrackFileReader::read(const QString &path,
 }
 
 DeferredLoadRequest*
-TrackFileReader::readDeferred(const QString &path)
+TrackFileReader::readDeferred(const QString &path, bool waypointsOnly)
 {
     DeferredLoadRequest *request = new DeferredLoadRequest();
     request->path = path;
+    request->waypointsOnly = waypointsOnly;
     _worker->read(request);
     return request;
 }
@@ -164,7 +166,8 @@ TrackFileReader::readDeferred(const QString &path)
 bool
 TrackFileReader::_readXml(QFile &theFile,
                           QList<Track*> &tracks,
-                          std::string *whyNot) const
+                          std::string *whyNot,
+                          bool waypointsOnly) const
 {
     QString error;
     theFile.open(QIODevice::ReadOnly);
@@ -173,7 +176,7 @@ TrackFileReader::_readXml(QFile &theFile,
     switch (fileType) {
     case TrackFileType_Gpx:
         {
-        GpxHandler gpxHandler(&tracks);
+        GpxHandler gpxHandler(&tracks, waypointsOnly);
         bool ok = gpxHandler.parse(&theFile);
         if (!ok && whyNot) {
             whyNot->assign(gpxHandler.getError().toStdString());

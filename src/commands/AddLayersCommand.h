@@ -22,6 +22,7 @@ class AddLayersCommand : public QUndoCommand
 {
 public:
     AddLayersCommand(MainWindow *mainWindow, QStringList layerPaths,
+                     bool waypointsOnly = false,
                      QUndoCommand *parent = Q_NULLPTR);
     void redo();
     void undo();
@@ -29,6 +30,7 @@ protected:
     MainWindow *_mainWindow;
     QList<std::shared_ptr<LoadTrackLayerRequest>> _loadRequests;
     QStringList _layerPaths;
+    bool _waypointsOnly;
     LayerId _sentinel;
 };
 

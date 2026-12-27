@@ -12,8 +12,9 @@
 #include "TrackColourEngine.h"
 #include "Util.h"
 
-GpxHandler::GpxHandler(QList<Track*> *tracks) :
+GpxHandler::GpxHandler(QList<Track*> *tracks, bool waypointsOnly) :
     _tracks(tracks),
+    _waypointsOnly(waypointsOnly),
     _trkSegCount(0),
     _markSegmentBreak(false),
     _currentTrack(NULL),
@@ -51,7 +52,7 @@ GpxHandler::parse(QFile *gpxFile)
                     _currentWaypoint.pos.x = attrs.value("lon").toString().toDouble(&ok);
                     _foundLon = ok;
                 }
-            } else if (name == "trk") {
+            } else if (name == "trk" && !_waypointsOnly) {
                 if (_depth != 0) {
                     qWarning() << "Nested tracks at line " << xml.lineNumber()
                                << " column " << xml.columnNumber();
@@ -73,12 +74,12 @@ GpxHandler::parse(QFile *gpxFile)
                 QString sportText = xml.readElementText().trimmed();
                 if (!sportText.isEmpty())
                     _currentTrack->sport = sportText;
-            } else if (name == "trkseg") {
+            } else if (name == "trkseg" && !_waypointsOnly) {
                 _depth += 1;
                 if (_trkSegCount > 0)
                     _markSegmentBreak = true;
                 ++_trkSegCount;
-            } else if (name == "trkpt") {
+            } else if (name == "trkpt" && !_waypointsOnly) {
                 _depth += 1;
                 _currentPoint = TrackPoint();
                 _currentPoint.segmentBreak = _markSegmentBreak;
@@ -158,12 +159,12 @@ GpxHandler::parse(QFile *gpxFile)
                     _parsedWaypoints.push_back(_currentWaypoint);
                 }
                 _inWaypoint = false;
-            } else if (name == "trk") {
+            } else if (name == "trk" && !_waypointsOnly) {
                 _depth -= 1;
                 _currentTrack = NULL;
-            } else if (name == "trkseg") {
+            } else if (name == "trkseg" && !_waypointsOnly) {
                 _depth -= 1;
-            } else if (name == "trkpt") {
+            } else if (name == "trkpt" && !_waypointsOnly) {
                 _depth -= 1;
                 if (_currentTrack && _inPoint && _foundLat && _foundLon
                     && _foundTime)
@@ -184,70 +185,17 @@ GpxHandler::parse(QFile *gpxFile)
         return false;
     }
 
-    if (!_parsedWaypoints.isEmpty()) {
-        if (_tracks->isEmpty()) {
-            Track *wptTrack = new Track();
-            QString baseName = QFileInfo(gpxFile->fileName()).completeBaseName();
-            wptTrack->name = baseName.isEmpty() ? QString("Waypoints") : baseName;
-            wptTrack->sport = "Waypoints";
-            wptTrack->waypoints = _parsedWaypoints;
-            _tracks->append(wptTrack);
-        } else {
-            QList<Waypoint> unmatchedWaypoints;
-            for (const Waypoint &wpt : _parsedWaypoints) {
-                Track *bestTrack = nullptr;
-                if (wpt.hasTime) {
-                    qint64 bestTimeDist = std::numeric_limits<qint64>::max();
-                    for (Track *trk : *_tracks) {
-                        if (!trk || trk->points.isEmpty())
-                            continue;
-                        qint64 t0 = trk->points.first().time;
-                        qint64 t1 = trk->points.last().time;
-                        if (wpt.time >= t0 - 300 && wpt.time <= t1 + 300) {
-                            qint64 dt = 0;
-                            if (wpt.time < t0) dt = t0 - wpt.time;
-                            else if (wpt.time > t1) dt = wpt.time - t1;
-                            if (dt < bestTimeDist) {
-                                bestTimeDist = dt;
-                                bestTrack = trk;
-                            }
-                        }
-                    }
-                    // Timestamped waypoints outside every track in this file are kept
-                    // in a standalone waypoint layer so they can match their actual
-                    // walk/ride GPX files by timestamp instead of snapping to an unrelated track.
-                } else {
-                    double bestMeters = std::numeric_limits<double>::infinity();
-                    for (Track *trk : *_tracks) {
-                        if (!trk || trk->points.isEmpty())
-                            continue;
-                        for (const TrackPoint &pt : trk->points) {
-                            double d = TrackColourEngine::haversineMeters(wpt.pos, pt.pos);
-                            if (d < bestMeters) {
-                                bestMeters = d;
-                                bestTrack = trk;
-                            }
-                        }
-                    }
-                }
-
-                if (bestTrack)
-                    bestTrack->waypoints.append(wpt);
-                else
-                    unmatchedWaypoints.append(wpt);
-            }
-
-            if (!unmatchedWaypoints.isEmpty()) {
-                Track *wptTrack = new Track();
-                QString baseName = QFileInfo(gpxFile->fileName()).completeBaseName();
-                wptTrack->name = baseName.isEmpty()
-                    ? QString("Waypoints")
-                    : (baseName + QString(" (Waypoints)"));
-                wptTrack->sport = "Waypoints";
-                wptTrack->waypoints = unmatchedWaypoints;
-                _tracks->append(wptTrack);
-            }
-        }
+    // Only import waypoints when explicitly requested (Add Waypoint Files...)
+    // OR when the GPX file contains no tracks at all (a dedicated waypoint GPX file).
+    // Track GPX files from apps like GaiaGPS often auto-attach nearby waypoints that
+    // are not wanted on the map, so embedded <wpt> tags in track files are ignored.
+    if (!_parsedWaypoints.isEmpty() && (_waypointsOnly || _tracks->isEmpty())) {
+        Track *wptTrack = new Track();
+        QString baseName = QFileInfo(gpxFile->fileName()).completeBaseName();
+        wptTrack->name = baseName.isEmpty() ? QString("Waypoints") : baseName;
+        wptTrack->sport = "Waypoints";
+        wptTrack->waypoints = _parsedWaypoints;
+        _tracks->append(wptTrack);
     }
 
     return true;

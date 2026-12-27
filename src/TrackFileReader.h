@@ -14,6 +14,7 @@ struct DeferredLoadRequest : DeferredRequest
 {
     QString path;
     QList<Track*> tracks;
+    bool waypointsOnly = false;
 };
 
 class TrackFileReader;
@@ -70,9 +71,11 @@ public:
     
     bool read(const QString &path,
               QList<Track*> &tracks,
-              std::string *whyNot=NULL) const;
+              std::string *whyNot=NULL,
+              bool waypointsOnly=false) const;
     
-    DeferredLoadRequest* readDeferred(const QString &path);
+    DeferredLoadRequest* readDeferred(const QString &path,
+                                      bool waypointsOnly=false);
     
 signals:
     
@@ -88,7 +91,8 @@ protected:
     
     bool _readXml(QFile &theFile,
                  QList<Track*> &tracks,
-                 std::string *whyNot=NULL) const;
+                 std::string *whyNot=NULL,
+                 bool waypointsOnly=false) const;
 
     bool _readFit(const QString &path,
                  QList<Track*> &tracks,
