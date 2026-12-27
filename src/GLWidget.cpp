@@ -18,6 +18,7 @@
 #include <cmath>
 
 #include "GLUtil.h"
+#include "TrackLayer.h"
 
 static const int FRAME_INTERVAL_MS = 16;
 
@@ -32,7 +33,9 @@ GLWidget::GLWidget(QWidget *parent)
       _reverse(false),
       _whiteBg(false),
       _dragging(false),
-      _lockedLayerId(0)
+      _lockedLayerId(0),
+      _timeOfDayMode(false),
+      _dynamicFollowZoom(false)
 {
     setWindowTitle("Map");
     setFocusPolicy(Qt::StrongFocus);
@@ -96,6 +99,18 @@ GLWidget::setPlaybackRate(double newRate)
         return;
     }
     _timeCtx.setPlaybackRate(_reverse ? -_playbackSpeed : _playbackSpeed);
+}
+
+void
+GLWidget::setTimeOfDayMode(bool enabled)
+{
+    _timeOfDayMode = enabled;
+}
+
+void
+GLWidget::setDynamicFollowZoom(bool enabled)
+{
+    _dynamicFollowZoom = enabled;
 }
 
 LonLatBox
@@ -398,6 +413,56 @@ GLWidget::wheelEvent(QWheelEvent *event)
 }
 
 void
+GLWidget::_applyDynamicFollowZoom(qint64 elapsedMs)
+{
+    if (!_dynamicFollowZoom || _lockedLayerId != 0 || _dragging)
+        return;
+
+    const int w = std::max(40, width());
+    const int h = std::max(40, height());
+    // Tight ~18 logical-pixel (~0.45 cm on laptop display) inner margin
+    const double edgeBufferPx = 18.0;
+    const double safeHalfPxX = std::max(10.0, 0.5 * double(w) - edgeBufferPx);
+    const double safeHalfPxY = std::max(10.0, 0.5 * double(h) - edgeBufferPx);
+
+    const double curTime = _timeCtx.getMapSeconds();
+    double maxAbsDx = 0.0;
+    double maxAbsDy = 0.0;
+    bool foundAny = false;
+
+    for (const LayerPtr &layer : _map->getLayers()) {
+        auto trk = std::dynamic_pointer_cast<TrackLayer>(layer);
+        if (!trk || !trk->visible())
+            continue;
+        MapPoint pos;
+        // Always skip active markers mid-GPS-gap so signal glitches never force a huge zoom-out
+        if (!trk->activeParticlePosition(curTime, &pos, nullptr, true))
+            continue;
+        if (!std::isfinite(pos.x) || !std::isfinite(pos.y))
+            continue;
+        maxAbsDx = std::max(maxAbsDx, std::abs(pos.x - _center.x));
+        maxAbsDy = std::max(maxAbsDy, std::abs(pos.y - _center.y));
+        foundAny = true;
+    }
+
+    if (!foundAny)
+        return;
+
+    const double neededRes = std::max(maxAbsDx / safeHalfPxX, maxAbsDy / safeHalfPxY);
+    if (neededRes <= _resolution)
+        return; // Strictly zoom-out only: never zooms back in
+
+    const double targetRes = std::clamp(neededRes, _resolution, 100000.0);
+    double nextRes = targetRes;
+    if (targetRes > _resolution * 1.03) {
+        double blend = std::clamp(double(elapsedMs) / 140.0, 0.05, 1.0);
+        nextRes = _resolution + (targetRes - _resolution) * blend;
+    }
+    _resolution = std::max(_resolution, std::clamp(nextRes, 0.1, 100000.0));
+    _updateViewCtx();
+}
+
+void
 GLWidget::_onTimeout()
 {
     if (!_playing)
@@ -409,6 +474,9 @@ GLWidget::_onTimeout()
 
     double cur = _timeCtx.update(double(elapsedMs));
     double maxDur = double(_map->getDuration());
+    if (_timeOfDayMode)
+        maxDur = std::max(maxDur, 86400.0);
+
     if (!_reverse && maxDur > 0.0 && cur >= maxDur) {
         cur = maxDur;
         _timeCtx.setMapSeconds(cur);
@@ -418,6 +486,10 @@ GLWidget::_onTimeout()
         _timeCtx.setMapSeconds(cur);
         slotPause();
     }
+
+    if (_dynamicFollowZoom && !_reverse)
+        _applyDynamicFollowZoom(elapsedMs);
+
     emit signalTimeChanged(cur);
     update();
 }

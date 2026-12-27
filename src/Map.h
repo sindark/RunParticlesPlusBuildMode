@@ -48,7 +48,9 @@ public:
     void removeLayers(const QList<LayerId> &layerIds);
     
     int getDuration() const { return _duration; }
-    
+
+    void recomputeDuration();
+
     int getLayerCount() const;
     
     Layer* getLayer(const LayerId id);

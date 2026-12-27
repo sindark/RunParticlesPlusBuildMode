@@ -67,6 +67,9 @@ struct TrackColourConfig {
     double gapThresholdMeters = 300.0;
     bool breakOnTrackSegment = false;
     bool hideParticlesInGaps = false;
+    bool timeOfDayMode = false;
+    double cometFadeSeconds = 0.0;
+    bool dynamicFollowZoom = false;
 
     static TrackColourConfig load()
     {
@@ -94,6 +97,11 @@ struct TrackColourConfig {
         c.gapThresholdMeters = qs.value("tracks/gapThresholdMetersV2", 300.0).toDouble();
         c.breakOnTrackSegment = qs.value("tracks/breakOnTrackSegmentV2", false).toBool();
         c.hideParticlesInGaps = qs.value("tracks/hideParticlesInGaps", false).toBool();
+        c.timeOfDayMode = qs.value("playback/timeOfDayMode", false).toBool();
+        c.cometFadeSeconds = std::max(0.0, qs.value("colouring/cometFadeSeconds", 0.0).toDouble());
+        c.dynamicFollowZoom = qs.value("view/dynamicFollowZoom", false).toBool();
+        if (c.scaleMode == MetricScaleMode::ViewportPercentiles)
+            c.dynamicFollowZoom = false;
         return c;
     }
 
@@ -117,6 +125,9 @@ struct TrackColourConfig {
         qs.setValue("tracks/gapThresholdMetersV2", gapThresholdMeters);
         qs.setValue("tracks/breakOnTrackSegmentV2", breakOnTrackSegment);
         qs.setValue("tracks/hideParticlesInGaps", hideParticlesInGaps);
+        qs.setValue("playback/timeOfDayMode", timeOfDayMode);
+        qs.setValue("colouring/cometFadeSeconds", cometFadeSeconds);
+        qs.setValue("view/dynamicFollowZoom", dynamicFollowZoom);
     }
 };
 

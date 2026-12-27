@@ -133,6 +133,9 @@ public slots:
     void slotSetGapThreshold();
     void slotShowLegendDialog();
     void slotReapplyTrackColouring();
+    void slotTimeOfDayModeToggled(bool enabled);
+    void slotCometFadeSelected(QAction *action);
+    void slotDynamicZoomModeSelected(QAction *action);
 
 protected:
     void closeEvent(QCloseEvent *event);
@@ -147,6 +150,8 @@ protected:
     void _showWidget(QWidget *widget);
     bool _isLightBasemap() const;
     void _updateCheatSheetStyle();
+    void _syncDynamicZoomMenus();
+    int _effectivePlaybackDuration() const;
     void _showHotkeySpeedIndicator(const QString &speedText);
 
     MapFileIO *_fileIO;
@@ -169,6 +174,7 @@ protected:
     QAction *_setStartingViewAreaAction;
     QAction *_centreOnTorontoAction;
     QAction *_showCheatSheetAction;
+    QAction *_timeOfDayAction;
     QAction *_forwardAction;
     QAction *_backAction;
     QAction *_rewindAction;
@@ -200,6 +206,8 @@ protected:
     QActionGroup *_colourThemeGroup;
     QActionGroup *_scaleModeGroup;
     QActionGroup *_rampStyleGroup;
+    QActionGroup *_dynamicZoomGroup;
+    QActionGroup *_cometFadeGroup;
 
     QMenu *_recentLayersMenu;
     QMenu *_recentMapsMenu;

@@ -41,6 +41,12 @@ public:
 
     void setPlaybackRate(double newRate);
 
+    void setTimeOfDayMode(bool enabled);
+
+    void setDynamicFollowZoom(bool enabled);
+
+    bool dynamicFollowZoom() const { return _dynamicFollowZoom; }
+
     LonLatBox getViewArea() const;
 
     void frameLonLatBox(const LonLatBox &box);
@@ -90,6 +96,8 @@ protected:
 
     void _updateViewCtx();
 
+    void _applyDynamicFollowZoom(qint64 elapsedMs);
+
 protected slots:
     void _onTimeout();
 
@@ -125,6 +133,10 @@ protected:
     bool _dragging;
 
     LayerId _lockedLayerId;
+
+    bool _timeOfDayMode;
+
+    bool _dynamicFollowZoom;
 
     BoundingBox _lastEmittedViewBounds;
 };

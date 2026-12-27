@@ -696,6 +696,7 @@ MainWindow::MainWindow(QWidget * parent,
     _layerListWidget(new LayerListWidget()),
     _centreOnTorontoAction(nullptr),
     _showCheatSheetAction(nullptr),
+    _timeOfDayAction(nullptr),
     _basemapInvertAction(nullptr),
     _setCustomTileUrlAction(nullptr),
     _setTileApiKeyAction(nullptr),
@@ -713,6 +714,8 @@ MainWindow::MainWindow(QWidget * parent,
     _colourThemeGroup(nullptr),
     _scaleModeGroup(nullptr),
     _rampStyleGroup(nullptr),
+    _dynamicZoomGroup(nullptr),
+    _cometFadeGroup(nullptr),
     _trackFileReader(new TrackFileReader(this)),
     _numPendingLayers(0),
     _aboutDialog(new AboutDialog(this)),
@@ -899,6 +902,64 @@ MainWindow::MainWindow(QWidget * parent,
     _viewMenu->addAction(showDoneAct);
 
     _viewMenu->addSeparator();
+    _timeOfDayAction = new QAction("24-Hour Clock (Time-of-Day) Mode", this);
+    _timeOfDayAction->setCheckable(true);
+    _timeOfDayAction->setChecked(_colourConfig.timeOfDayMode);
+    _timeOfDayAction->setToolTip(
+        "Align every track to its real local clock start time (00:00:00–24:00:00) "
+        "instead of starting all tracks together at 00:00:00.");
+    connect(_timeOfDayAction, &QAction::toggled,
+            this, &MainWindow::slotTimeOfDayModeToggled);
+    _viewMenu->addAction(_timeOfDayAction);
+
+    QAction *todHintAct = new QAction(
+        "   Aligns tracks to real local start time (00:00–24:00; try 512x–2048x)", this);
+    todHintAct->setEnabled(false);
+    _viewMenu->addAction(todHintAct);
+
+    QMenu *dynamicZoomMenu = _viewMenu->addMenu("Dynamic Zoom Mode");
+    dynamicZoomMenu->setToolTipsVisible(true);
+    QAction *dynHintAct = new QAction("Only one dynamic mode can be active at a time", this);
+    dynHintAct->setEnabled(false);
+    dynamicZoomMenu->addAction(dynHintAct);
+    dynamicZoomMenu->addSeparator();
+
+    _dynamicZoomGroup = new QActionGroup(this);
+    _dynamicZoomGroup->setExclusive(true);
+
+    QAction *dynNeitherAct = new QAction(
+        "Neither (Fixed Camera & Whole Dataset / Manual Scaling)", this);
+    dynNeitherAct->setCheckable(true);
+    dynNeitherAct->setData(0);
+    dynNeitherAct->setToolTip(
+        "Keep camera zoom manual and use whole-dataset or manual min/max colour scaling.");
+    _dynamicZoomGroup->addAction(dynNeitherAct);
+    dynamicZoomMenu->addAction(dynNeitherAct);
+
+    QAction *dynViewPctAct = new QAction(
+        "Current View Area Percentiles (Dynamic Zoom Colouring)", this);
+    dynViewPctAct->setCheckable(true);
+    dynViewPctAct->setData(1);
+    dynViewPctAct->setToolTip(
+        "Recomputes speed, slope, and elevation percentile bands from GPS samples "
+        "visible inside the current viewport.");
+    _dynamicZoomGroup->addAction(dynViewPctAct);
+    dynamicZoomMenu->addAction(dynViewPctAct);
+
+    QAction *dynFollowAct = new QAction(
+        "Zoom Out Dynamically to Follow Tracks (Zoom-Out Only)", this);
+    dynFollowAct->setCheckable(true);
+    dynFollowAct->setData(2);
+    dynFollowAct->setToolTip(
+        "Automatically zooms out when active markers near the window edge (~18 px margin). "
+        "Never zooms back in during playback and ignores GPS gaps.");
+    _dynamicZoomGroup->addAction(dynFollowAct);
+    dynamicZoomMenu->addAction(dynFollowAct);
+
+    connect(_dynamicZoomGroup, &QActionGroup::triggered,
+            this, &MainWindow::slotDynamicZoomModeSelected);
+
+    _viewMenu->addSeparator();
     _showCheatSheetAction = new QAction("Keyboard Shortcuts Cheat Sheet (? / /)", this);
     _showCheatSheetAction->setCheckable(true);
     _showCheatSheetAction->setChecked(false);
@@ -1061,6 +1122,16 @@ MainWindow::MainWindow(QWidget * parent,
     _recolourTimer->setSingleShot(true);
     connect(_recolourTimer, &QTimer::timeout,
             this, &MainWindow::slotReapplyTrackColouring);
+
+    TrackLayer::setCometFadeSeconds(_colourConfig.cometFadeSeconds);
+    _glWidget->setTimeOfDayMode(_colourConfig.timeOfDayMode);
+    _glWidget->setDynamicFollowZoom(
+        _colourConfig.dynamicFollowZoom &&
+        _colourConfig.scaleMode != MetricScaleMode::ViewportPercentiles);
+    _playbackWidget->setTimeOfDayMode(_colourConfig.timeOfDayMode);
+    if (_colourConfig.timeOfDayMode)
+        _playbackWidget->setTimeSliderMaximum(86400);
+    _syncDynamicZoomMenus();
 
     slotTimeChanged(0);
     restoreSettings();
@@ -1365,10 +1436,7 @@ MainWindow::_setupTrackColouringMenu()
         _colourConfig.mode = TrackColourMode::ByElevation;
         _colourConfig.save();
 
-        for (QAction *a : _scaleModeGroup->actions()) {
-            if (a->data().toInt() == int(MetricScaleMode::AbsoluteRange))
-                a->setChecked(true);
-        }
+        _syncDynamicZoomMenus();
         for (QAction *a : _colourModeGroup->actions()) {
             if (a->data().toInt() == int(TrackColourMode::ByElevation))
                 a->setChecked(true);
@@ -1430,6 +1498,50 @@ MainWindow::_setupTrackColouringMenu()
     QAction *dragHintAct = new QAction("Tip: Drag legend on map for custom placement", this);
     dragHintAct->setEnabled(false);
     inMapMenu->addAction(dragHintAct);
+
+    colourMenu->addSeparator();
+
+    QMenu *cometMenu = colourMenu->addMenu("Comet-Tail / Fading Wake Trails");
+    cometMenu->setToolTipsVisible(true);
+    QAction *cometHintAct = new QAction(
+        "Smoothly fades older trail segments behind moving markers", this);
+    cometHintAct->setEnabled(false);
+    cometMenu->addAction(cometHintAct);
+    cometMenu->addSeparator();
+
+    _cometFadeGroup = new QActionGroup(this);
+    _cometFadeGroup->setExclusive(true);
+
+    struct CometOpt { double seconds; const char *label; const char *tip; };
+    const CometOpt cometOpts[] = {
+        { 0.0,    "Off (Permanent Trails)", "Keep all completed trails visible indefinitely." },
+        { 300.0,  "5 Minutes",  "Fade trails smoothly over the last 5 minutes of track time." },
+        { 900.0,  "15 Minutes", "Fade trails smoothly over the last 15 minutes of track time." },
+        { 1800.0, "30 Minutes", "Fade trails smoothly over the last 30 minutes of track time." },
+        { 3600.0, "1 Hour",     "Fade trails smoothly over the last 1 hour of track time." },
+        { 7200.0, "2 Hours",    "Fade trails smoothly over the last 2 hours of track time." }
+    };
+    int closestComet = 0;
+    double bestCometDiff = 1e9;
+    for (int i = 0; i < 6; ++i) {
+        double diff = std::abs(cometOpts[i].seconds - _colourConfig.cometFadeSeconds);
+        if (diff < bestCometDiff) {
+            bestCometDiff = diff;
+            closestComet = i;
+        }
+    }
+    for (int i = 0; i < 6; ++i) {
+        QAction *cAct = new QAction(cometOpts[i].label, this);
+        cAct->setCheckable(true);
+        cAct->setData(cometOpts[i].seconds);
+        cAct->setToolTip(cometOpts[i].tip);
+        if (i == closestComet)
+            cAct->setChecked(true);
+        _cometFadeGroup->addAction(cAct);
+        cometMenu->addAction(cAct);
+    }
+    connect(_cometFadeGroup, &QActionGroup::triggered,
+            this, &MainWindow::slotCometFadeSelected);
 
     colourMenu->addSeparator();
 
@@ -1661,8 +1773,111 @@ MainWindow::slotScaleModeSelected(QAction *action)
     if (!action)
         return;
     _colourConfig.scaleMode = static_cast<MetricScaleMode>(action->data().toInt());
+    if (_colourConfig.scaleMode == MetricScaleMode::ViewportPercentiles) {
+        _colourConfig.dynamicFollowZoom = false;
+        _glWidget->setDynamicFollowZoom(false);
+    }
     _colourConfig.save();
+    _syncDynamicZoomMenus();
     slotReapplyTrackColouring();
+}
+
+void
+MainWindow::slotTimeOfDayModeToggled(bool enabled)
+{
+    _colourConfig.timeOfDayMode = enabled;
+    _colourConfig.save();
+
+    for (const LayerPtr &layer : _glWidget->getMap()->getLayers()) {
+        if (auto trk = std::dynamic_pointer_cast<TrackLayer>(layer))
+            trk->setTimeOfDayMode(enabled);
+    }
+    _glWidget->getMap()->recomputeDuration();
+    _glWidget->setTimeOfDayMode(enabled);
+    _playbackWidget->setTimeOfDayMode(enabled);
+
+    int sliderMax = std::max(_effectivePlaybackDuration(), enabled ? 86400 : 1800);
+    _playbackWidget->setTimeSliderMaximum(sliderMax);
+
+    _glWidget->slotPause();
+    _glWidget->slotRewind();
+    _glWidget->update();
+}
+
+void
+MainWindow::slotCometFadeSelected(QAction *action)
+{
+    if (!action)
+        return;
+    double seconds = std::max(0.0, action->data().toDouble());
+    _colourConfig.cometFadeSeconds = seconds;
+    _colourConfig.save();
+    TrackLayer::setCometFadeSeconds(seconds);
+    _glWidget->update();
+}
+
+void
+MainWindow::slotDynamicZoomModeSelected(QAction *action)
+{
+    if (!action)
+        return;
+    int choice = action->data().toInt();
+    if (choice == 1) {
+        // Current View Area Percentiles (Dynamic Zoom Colouring)
+        _colourConfig.dynamicFollowZoom = false;
+        _colourConfig.scaleMode = MetricScaleMode::ViewportPercentiles;
+    } else if (choice == 2) {
+        // Zoom Out Dynamically to Follow Tracks (Zoom-Out Only)
+        _colourConfig.dynamicFollowZoom = true;
+        if (_colourConfig.scaleMode == MetricScaleMode::ViewportPercentiles)
+            _colourConfig.scaleMode = MetricScaleMode::CollectionPercentiles;
+    } else {
+        // Neither
+        _colourConfig.dynamicFollowZoom = false;
+        if (_colourConfig.scaleMode == MetricScaleMode::ViewportPercentiles)
+            _colourConfig.scaleMode = MetricScaleMode::CollectionPercentiles;
+    }
+    _colourConfig.save();
+    _glWidget->setDynamicFollowZoom(_colourConfig.dynamicFollowZoom);
+    _syncDynamicZoomMenus();
+    slotReapplyTrackColouring();
+}
+
+void
+MainWindow::_syncDynamicZoomMenus()
+{
+    if (_scaleModeGroup) {
+        for (QAction *a : _scaleModeGroup->actions()) {
+            if (a->data().toInt() == int(_colourConfig.scaleMode)) {
+                a->blockSignals(true);
+                a->setChecked(true);
+                a->blockSignals(false);
+            }
+        }
+    }
+    if (_dynamicZoomGroup) {
+        int activeChoice = 0;
+        if (_colourConfig.scaleMode == MetricScaleMode::ViewportPercentiles)
+            activeChoice = 1;
+        else if (_colourConfig.dynamicFollowZoom)
+            activeChoice = 2;
+        for (QAction *a : _dynamicZoomGroup->actions()) {
+            if (a->data().toInt() == activeChoice) {
+                a->blockSignals(true);
+                a->setChecked(true);
+                a->blockSignals(false);
+            }
+        }
+    }
+}
+
+int
+MainWindow::_effectivePlaybackDuration() const
+{
+    int dur = _glWidget->getMap()->getDuration();
+    if (_colourConfig.timeOfDayMode)
+        return std::max(dur, 86400);
+    return dur;
 }
 
 void
@@ -1698,10 +1913,7 @@ MainWindow::slotSetAbsoluteSpeedRange()
     _colourConfig.mode = TrackColourMode::BySpeed;
     _colourConfig.save();
 
-    for (QAction *a : _scaleModeGroup->actions()) {
-        if (a->data().toInt() == int(MetricScaleMode::AbsoluteRange))
-            a->setChecked(true);
-    }
+    _syncDynamicZoomMenus();
     for (QAction *a : _colourModeGroup->actions()) {
         if (a->data().toInt() == int(TrackColourMode::BySpeed))
             a->setChecked(true);
@@ -1732,10 +1944,7 @@ MainWindow::slotSetAbsoluteSlopeRange()
     _colourConfig.mode = TrackColourMode::BySlope;
     _colourConfig.save();
 
-    for (QAction *a : _scaleModeGroup->actions()) {
-        if (a->data().toInt() == int(MetricScaleMode::AbsoluteRange))
-            a->setChecked(true);
-    }
+    _syncDynamicZoomMenus();
     for (QAction *a : _colourModeGroup->actions()) {
         if (a->data().toInt() == int(TrackColourMode::BySlope))
             a->setChecked(true);
@@ -2300,6 +2509,7 @@ MainWindow::addLayersFromTracks(const QString &path, QList<Track*> &tracks)
     TrackStyleRules rules = _settings->getTrackStyleRules();
     foreach(thisTrack, tracks) {
         TrackLayer *thisLayer = new TrackLayer(thisTrack);
+        thisLayer->setTimeOfDayMode(_colourConfig.timeOfDayMode);
         applyTrackStyleRule(rules, thisLayer);
         if (!_lastLayerPathAdded.isEmpty() &&
             thisLayer->sourceFilePath() == _lastLayerPathAdded)
@@ -2336,6 +2546,9 @@ MainWindow::removeLayers(const QList<LayerId> &layerIds)
 {
     _glWidget->getMap()->removeLayers(layerIds);
     _layerListWidget->removeLayers(layerIds);
+    int sliderMax = std::max(_effectivePlaybackDuration(),
+                             _colourConfig.timeOfDayMode ? 86400 : 1800);
+    _playbackWidget->setTimeSliderMaximum(sliderMax);
     _scheduleRecolour();
     deferredUpdate();
 }
@@ -2348,7 +2561,7 @@ MainWindow::clearMap()
     _layerListWidget->clear();
     _layerListWidget->setWindowTitle("Layers");
     _loadBaseMap();
-    _playbackWidget->setTimeSliderMaximum(1800);
+    _playbackWidget->setTimeSliderMaximum(_colourConfig.timeOfDayMode ? 86400 : 1800);
     _glWidget->update();
     _undoStack->clear();
     _updateLegendDialog();
@@ -2640,7 +2853,7 @@ MainWindow::slotTimeChanged(double mapSeconds)
     _playbackWidget->setTime(mapSeconds);
     if (QLabel *badge = _glWidget->findChild<QLabel*>("allTracksFinishedBadge")) {
         bool enabled = badge->property("enabledByUser").toBool();
-        int dur = _glWidget->getMap()->getDuration();
+        int dur = _effectivePlaybackDuration();
         bool done = enabled && (dur > 0) && (mapSeconds >= double(dur) - 0.5);
         if (done) {
             if (!badge->isVisible()) {
@@ -2662,7 +2875,7 @@ MainWindow::onTimeSliderDrag(int seconds)
 void
 MainWindow::slotLayerAdded(LayerId layerId)
 {
-    int dur = _glWidget->getMap()->getDuration();
+    int dur = _effectivePlaybackDuration();
     if (dur > 0)
         _playbackWidget->setTimeSliderMaximum(dur);
     Layer *layer = _glWidget->getMap()->getLayer(layerId);

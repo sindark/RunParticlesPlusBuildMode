@@ -4,6 +4,7 @@ uniform float THICKNESS;
 uniform float MITER_LIMIT;
 uniform vec2  WIN_SCALE;
 uniform float TIME_SECONDS;
+uniform float uFadeDurationSeconds;
 uniform int   uGapFilterEnabled;
 uniform float uGapThresholdMeters;
 
@@ -15,6 +16,7 @@ in vec4 vPointData[];
 
 out vec2 gsTexCoord;
 out vec3 gsColor;
+out float gsTime;
 
 vec2 screen_space(vec4 vertex)
 {
@@ -24,6 +26,10 @@ vec2 screen_space(vec4 vertex)
 void main(void)
 {
     if (vTime[2] > TIME_SECONDS) {
+        return;
+    }
+
+    if (uFadeDurationSeconds > 0.0 && vTime[2] <= TIME_SECONDS - uFadeDurationSeconds) {
         return;
     }
 
@@ -88,28 +94,34 @@ void main(void)
         if (dot(v0, n1) > 0.0) {
             gsTexCoord = vec2(0.0, 0.0);
             gsColor = vPointData[1].rgb;
+            gsTime = vTime[1];
             gl_Position = vec4((p1 + THICKNESS * n0) / WIN_SCALE, 0.0, 1.0);
             EmitVertex();
             gsTexCoord = vec2(0.0, 0.0);
             gsColor = vPointData[1].rgb;
+            gsTime = vTime[1];
             gl_Position = vec4((p1 + THICKNESS * n1) / WIN_SCALE, 0.0, 1.0);
             EmitVertex();
             gsTexCoord = vec2(0.0, 0.5);
             gsColor = vPointData[1].rgb;
+            gsTime = vTime[1];
             gl_Position = vec4(p1 / WIN_SCALE, 0.0, 1.0);
             EmitVertex();
             EndPrimitive();
         } else {
             gsTexCoord = vec2(0.0, 1.0);
             gsColor = vPointData[1].rgb;
+            gsTime = vTime[1];
             gl_Position = vec4((p1 - THICKNESS * n1) / WIN_SCALE, 0.0, 1.0);
             EmitVertex();
             gsTexCoord = vec2(0.0, 1.0);
             gsColor = vPointData[1].rgb;
+            gsTime = vTime[1];
             gl_Position = vec4((p1 - THICKNESS * n0) / WIN_SCALE, 0.0, 1.0);
             EmitVertex();
             gsTexCoord = vec2(0.0, 0.5);
             gsColor = vPointData[1].rgb;
+            gsTime = vTime[1];
             gl_Position = vec4(p1 / WIN_SCALE, 0.0, 1.0);
             EmitVertex();
             EndPrimitive();
@@ -123,21 +135,25 @@ void main(void)
 
     gsTexCoord = vec2(0.0, 0.0);
     gsColor = vPointData[1].rgb;
+    gsTime = vTime[1];
     gl_Position = vec4((p1 + length_a * miter_a) / WIN_SCALE, 0.0, 1.0);
     EmitVertex();
 
     gsTexCoord = vec2(0.0, 1.0);
     gsColor = vPointData[1].rgb;
+    gsTime = vTime[1];
     gl_Position = vec4((p1 - length_a * miter_a) / WIN_SCALE, 0.0, 1.0);
     EmitVertex();
 
     gsTexCoord = vec2(0.0, 0.0);
     gsColor = vPointData[2].rgb;
+    gsTime = vTime[2];
     gl_Position = vec4((p2 + length_b * miter_b) / WIN_SCALE, 0.0, 1.0);
     EmitVertex();
 
     gsTexCoord = vec2(0.0, 1.0);
     gsColor = vPointData[2].rgb;
+    gsTime = vTime[2];
     gl_Position = vec4((p2 - length_b * miter_b) / WIN_SCALE, 0.0, 1.0);
     EmitVertex();
 

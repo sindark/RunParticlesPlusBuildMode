@@ -148,15 +148,27 @@ Implement these cleanly **after** the current build on `master` compiles green a
 
 - **Verified & Implemented (Ready for Single macOS Build):**
   - **App Icon Fix (`xcode/RunParticles.pro`, `resources/make_icon.swift`):** Updated `ICON` and `appIcon.files` in `xcode/RunParticles.pro` to `../resources/RunParticles.icns` so `qmake` bundles the CI-generated 4-quadrant icon instead of the legacy `xcode/RunParticles.icns`, and updated `resources/make_icon.swift` to also refresh `assets/RunParticles.iconset/icon_128x128.png` for the About dialog.
-  - **Hotkey Quick-Reference Cheat Sheet & Written Explanations (`src/MainWindow.h`, `src/MainWindow.cpp`):**
+  - **Feature 1 — 24-Hour Clock ("Time-of-Day") Mode (`src/TrackColourEngine.h`, `src/TrackLayer.h/.cpp`, `src/Map.h/.cpp`, `src/PlaybackWidget.h/.cpp`, `src/GLWidget.h/.cpp`, `src/MainWindow.h/.cpp`):**
+    - Added checkable `View → 24-Hour Clock (Time-of-Day) Mode` (persisted under `"playback/timeOfDayMode"`) with tooltip and inline hint.
+    - Tracks keep track-local `PathPoint::time` and shift by `_timeOffsetSeconds` (local clock start time) in `duration()`, `appendBatchSegments()`, `draw()`, and `activeParticlePosition()` with zero re-projection overhead.
+    - Added `Map::recomputeDuration()`, `HH:MM:SS` readout in `PlaybackWidget` when 24-Hour Clock Mode is active, and `"512x"`, `"1024x"`, `"2048x"` playback speeds.
+  - **Feature 2 — Comet-Tail / Fading Wake Trails (`src/TrackColourEngine.h`, `src/TrackLayer.h/.cpp`, `src/Map.cpp`, `resources/track1.geom`, `resources/track1.frag`, `src/MainWindow.h/.cpp`):**
+    - Added `Colouring → Comet-Tail / Fading Wake Trails` (`Off (Permanent Trails)`, `5 Minutes`, `15 Minutes`, `30 Minutes`, `1 Hour`, `2 Hours`, persisted under `"colouring/cometFadeSeconds"` and cached in a lock-free `std::atomic<double>`).
+    - Implemented early vertex/geometry culling and smooth quadratic wake fade (`min(0.92, uLineAlpha * 1.5) * k^2`) in both `Map.cpp`'s merged batch shader and `track1.geom`/`track1.frag` for selected tracks.
+  - **Feature 3 — Hotkey Quick-Reference Cheat Sheet & Written Explanations (`src/MainWindow.h`, `src/MainWindow.cpp`):**
     - Added `CheatSheetOverlay` (centred, dark/light basemap-contrasting card on `_glWidget`, auto-recentred on resize, dismissible via `?`, `/`, `Esc`, or clicking the card).
-    - Added `CheatSheetKeyFilter` on `qApp` so both **`/`** and **`Shift+/` (`?`)** reliably toggle the overlay on macOS (without `QShortcut` ambiguity and without intercepting `/` or `?` while typing in dialogs or editable text fields), and **`Esc`** closes it.
+    - Added `CheatSheetKeyFilter` on `qApp` so both **`/`** and **`Shift+/` (`?`)** reliably toggle the overlay on macOS (without `QShortcut` ambiguity and without intercepting keys in dialogs or editable text fields), and **`Esc`** closes it.
     - Added checkable `View → Keyboard Shortcuts Cheat Sheet (? / /)`, `View → Hotkeys Reference` submenu, and written menu tooltips (`setToolTipsVisible(true)`).
+  - **Feature 4 — Zoom Out Dynamically to Follow Tracks (`src/TrackColourEngine.h`, `src/TrackLayer.h/.cpp`, `src/GLWidget.h/.cpp`, `src/MainWindow.h/.cpp`):**
+    - Added mutually exclusive `View → Dynamic Zoom Mode` submenu (`Neither`, `Current View Area Percentiles (Dynamic Zoom Colouring)`, `Zoom Out Dynamically to Follow Tracks (Zoom-Out Only)`), synchronised with `Colouring → Speed, Slope & Elevation Scaling` and persisted under `"view/dynamicFollowZoom"`.
+    - Strictly zoom-out only during forward playback with a tight `18.0` logical-pixel (~0.45 cm) inner edge buffer, smooth easing on larger jumps, and automatic GPS-gap exclusion (`skipGaps = true`).
   - **Cleanups (`src/MainWindow.h`, `src/MainWindow.cpp`):** Confirmed `MainWindow::slotTrackFileLoaded` uses `.storeRelaxed(request->status.load())` and fixed the two `-Wmismatched-tags` `struct` forward declarations in `MainWindow.h`.
 - **Immediate Next Steps:**
-  1. Push these changes to GitHub in **one commit** (without `[skip ci]`) so GitHub Actions builds `RunParticlesPlus-macOS.zip`.
+  1. Push these changes to GitHub in **one commit** (without `[skip ci]`) so GitHub Actions builds `RunParticlesPlus-macOS.zip` once for all changes.
   2. Download `RunParticlesPlus-macOS.zip` from GitHub Actions and verify:
      - Updated 4-quadrant app icon (in Finder, Dock, and About dialog)
      - Pressing **`/`** or **`Shift+/` (`?`)** toggles the centred Keyboard Shortcuts overlay, and **`Esc`** or clicking it closes it
-     - `View → Hotkeys Reference` submenu and menu tooltips
-  3. Once verified green, continue one feature at a time through Section 4 (*24-Hour Clock Mode*, *Comet-Tail Fading Wake Trails*, and *Zoom Out Dynamically to Follow Tracks*).
+     - `View → 24-Hour Clock (Time-of-Day) Mode` with `HH:MM:SS` clock readout and `512x` / `1024x` / `2048x` speeds
+     - `Colouring → Comet-Tail / Fading Wake Trails` (`5m`–`2h` and `Off`) on both unselected and selected tracks
+     - `View → Dynamic Zoom Mode → Zoom Out Dynamically to Follow Tracks` (zoom-out only at ~18 px from window edge, mutually exclusive with `Current View Area Percentiles`)
+  3. After verification, pick any desired items from Section 4 Feature 5 (Longer-Term Brainstorm Backlog).

@@ -90,6 +90,15 @@ public:
 
     void setWhiteBackground(bool whiteBg);
 
+    void setTimeOfDayMode(bool enabled);
+
+    bool timeOfDayMode() const { return _timeOfDayMode; }
+
+    bool activeParticlePosition(double mapSeconds,
+                                MapPoint *outWorldPos,
+                                float *outDirX = nullptr,
+                                bool skipGaps = false) const;
+
     bool isProjected() const { return _projected; }
 
     void appendBatchSegments(int lodLevel,
@@ -99,6 +108,10 @@ public:
     static uint64_t batchRevision();
 
     static void bumpBatchRevision();
+
+    static double cometFadeSeconds();
+
+    static void setCometFadeSeconds(double seconds);
 
 protected:
 
@@ -148,6 +161,10 @@ protected:
     bool _projected;
 
     QDateTime _startTime;
+
+    float _timeOffsetSeconds;
+
+    bool _timeOfDayMode;
 
     unsigned int _duration;
 

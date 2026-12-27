@@ -5,6 +5,7 @@
 #include <QMatrix4x4>
 #include <QMessageBox>
 #include <QSettings>
+#include <QTime>
 #include <QVector2D>
 #include <QVector4D>
 
@@ -21,6 +22,7 @@ const ColorA SelectedColor = ColorA(1.f, 1.f, 1.f, 1.f);
 
 namespace {
     std::atomic<uint64_t> s_batchRevision{1};
+    std::atomic<double> s_cometFadeSeconds{0.0};
 }
 
 uint64_t
@@ -33,6 +35,18 @@ void
 TrackLayer::bumpBatchRevision()
 {
     s_batchRevision.fetch_add(1);
+}
+
+double
+TrackLayer::cometFadeSeconds()
+{
+    return s_cometFadeSeconds.load();
+}
+
+void
+TrackLayer::setCometFadeSeconds(double seconds)
+{
+    s_cometFadeSeconds.store(std::max(0.0, seconds));
 }
 
 QOpenGLShaderProgram*
@@ -62,6 +76,8 @@ TrackLayer::TrackLayer(Track *track) : Layer(),
     _positionOffset(0., 0.),
     _isSetup(false),
     _projected(false),
+    _timeOffsetSeconds(0.0f),
+    _timeOfDayMode(false),
     _duration(0),
     _trackColor(1.f, 1.f, 1.f, 1.f),
     _trackWidth(3),
@@ -70,8 +86,13 @@ TrackLayer::TrackLayer(Track *track) : Layer(),
     _pointDataDirty(false),
     _whiteBg(QSettings().value("tiles/providerId", "osm_dark").toString() == "none_white")
 {
+    _timeOfDayMode = _colourConfig.timeOfDayMode;
     if (_track && !_track->points.isEmpty()) {
         _startTime = QDateTime::fromSecsSinceEpoch(_track->points.first().time);
+        QTime localClock = _startTime.time();
+        _timeOffsetSeconds = float(localClock.hour() * 3600 +
+                                   localClock.minute() * 60 +
+                                   localClock.second());
         time_t span = _track->points.last().time - _track->points.first().time;
         _duration = (span > 0) ? (unsigned int)(span) : 0;
 
@@ -102,6 +123,16 @@ TrackLayer::setWhiteBackground(bool whiteBg)
 {
     _whiteBg = whiteBg;
     bumpBatchRevision();
+}
+
+void
+TrackLayer::setTimeOfDayMode(bool enabled)
+{
+    if (_timeOfDayMode != enabled) {
+        _timeOfDayMode = enabled;
+        _colourConfig.timeOfDayMode = enabled;
+        bumpBatchRevision();
+    }
 }
 
 QString
@@ -155,7 +186,7 @@ TrackLayer::startTime() const
 unsigned int
 TrackLayer::duration() const
 {
-    return _duration;
+    return _timeOfDayMode ? (unsigned int)(_timeOffsetSeconds + float(_duration)) : _duration;
 }
 
 PassMap
@@ -201,6 +232,7 @@ TrackLayer::applyColourConfig(const TrackColourConfig &cfg,
         (cfg.breakOnTrackSegment != _colourConfig.breakOnTrackSegment);
 
     _colourConfig = cfg;
+    _timeOfDayMode = cfg.timeOfDayMode;
     _percentiles = pct;
     if (recomputeRaw)
         _rawMetricsComputed = false;
@@ -286,6 +318,7 @@ TrackLayer::appendBatchSegments(int lodLevel,
     float dy = float(delta.y);
     float w = float(_trackWidth);
     const int n = int(src->size());
+    const float offset = _timeOfDayMode ? _timeOffsetSeconds : 0.0f;
 
     for (int i = 1; i < n; ++i) {
         const QVector4D &dA = ptData[i];
@@ -301,8 +334,8 @@ TrackLayer::appendBatchSegments(int lodLevel,
         seg.ay = dy + float(pA.pos.y);
         seg.bx = dx + float(pB.pos.x);
         seg.by = dy + float(pB.pos.y);
-        seg.timeStart = pA.time;
-        seg.timeEnd = pB.time;
+        seg.timeStart = pA.time + offset;
+        seg.timeEnd = pB.time + offset;
         seg.rA = dA.x();
         seg.gA = dA.y();
         seg.bA = dA.z();
@@ -360,11 +393,15 @@ TrackLayer::draw(uint pass, const ViewCtx &viewCtx, const TimeCtx &timeCtx)
         if (mesh->numVerts <= 0)
             return;
 
-        float tNow = float(timeCtx.getMapSeconds());
+        const float offset = _timeOfDayMode ? _timeOffsetSeconds : 0.0f;
+        float localT = float(timeCtx.getMapSeconds()) - offset;
+        if (localT < 0.0f)
+            return;
+
         int drawCount = mesh->numVerts;
-        if (tNow < float(_duration)) {
+        if (localT < float(_duration)) {
             auto endIt = std::upper_bound(
-                activePath->begin(), activePath->end(), tNow,
+                activePath->begin(), activePath->end(), localT,
                 [](float t, const PathPoint &pt) { return t < pt.time; });
             int completedVerts = int(endIt - activePath->begin());
             if (completedVerts < 2)
@@ -401,7 +438,8 @@ TrackLayer::draw(uint pass, const ViewCtx &viewCtx, const TimeCtx &timeCtx)
         shader->setUniformValue("WIN_SCALE",
                                 QVector2D(viewCtx.getViewportWidth(),
                                           viewCtx.getViewportHeight()));
-        shader->setUniformValue("TIME_SECONDS", tNow);
+        shader->setUniformValue("TIME_SECONDS", localT);
+        shader->setUniformValue("uFadeDurationSeconds", float(cometFadeSeconds()));
         shader->setUniformValue("uGapFilterEnabled",
                                 _colourConfig.gapFilterEnabled ? 1 : 0);
         shader->setUniformValue("uGapThresholdMeters",
@@ -655,21 +693,27 @@ TrackLayer::_findTime(const Path &path,
     return true;
 }
 
-void
-TrackLayer::_drawParticle(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
+bool
+TrackLayer::activeParticlePosition(double mapSeconds,
+                                   MapPoint *outWorldPos,
+                                   float *outDirX,
+                                   bool skipGaps) const
 {
-    float t = float(timeCtx.getMapSeconds());
+    if (!_projected || !_visible || _path_hi.size() < 2)
+        return false;
+
+    const float offset = _timeOfDayMode ? _timeOffsetSeconds : 0.0f;
+    float t = float(mapSeconds) - offset;
     Path::const_iterator it;
     if (!_findTime(_path_hi, t, &it))
-        return;
+        return false;
 
     auto nextIt = it + 1;
     MapPoint relPos = it->pos;
     float dirX = 1.0f;
     if (nextIt != _path_hi.end()) {
-        if (_colourConfig.hideParticlesInGaps &&
-            _hasGapInTimeSpan(it->time, nextIt->time))
-            return;
+        if (skipGaps && _hasGapInTimeSpan(it->time, nextIt->time))
+            return false;
 
         double dx = nextIt->pos.x - it->pos.x;
         if (std::abs(dx) > 0.5)
@@ -678,9 +722,29 @@ TrackLayer::_drawParticle(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
         float span = nextIt->time - it->time;
         float frac = (span > 1e-5f) ? std::clamp((t - it->time) / span, 0.0f, 1.0f) : 0.0f;
         relPos = glm::mix(it->pos, nextIt->pos, double(frac));
+    } else if (skipGaps && it != _path_hi.begin() &&
+               _hasGapInTimeSpan((it - 1)->time, it->time)) {
+        return false;
     }
 
-    MapPoint worldPos = _positionOffset + relPos;
+    if (outWorldPos)
+        *outWorldPos = _positionOffset + relPos;
+    if (outDirX)
+        *outDirX = dirX;
+    return true;
+}
+
+void
+TrackLayer::_drawParticle(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
+{
+    MapPoint worldPos;
+    float dirX = 1.0f;
+    if (!activeParticlePosition(timeCtx.getMapSeconds(), &worldPos, &dirX,
+                                _colourConfig.hideParticlesInGaps))
+    {
+        return;
+    }
+
     const BoundingBox &vp = viewCtx.getBoundingBox();
     if (vp.valid()) {
         double pad = viewCtx.getResolution() * 16.0;

@@ -69,11 +69,15 @@ namespace {
             "uniform mat4 uMvp;\n"
             "uniform vec2 uWinScale;\n"
             "uniform float uTimeSeconds;\n"
+            "uniform float uFadeDurationSeconds;\n"
             "out vec3 vColor;\n"
+            "out float vTime;\n"
             "void main() {\n"
-            "    if (aEndSideTimes.z > uTimeSeconds) {\n"
+            "    if (aEndSideTimes.z > uTimeSeconds ||\n"
+            "        (uFadeDurationSeconds > 0.0 && aEndSideTimes.w <= uTimeSeconds - uFadeDurationSeconds)) {\n"
             "        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n"
             "        vColor = aColor;\n"
+            "        vTime = aEndSideTimes.z;\n"
             "        return;\n"
             "    }\n"
             "    vec4 cA = uMvp * vec4(aPosA, 0.0, 1.0);\n"
@@ -85,6 +89,7 @@ namespace {
             "    if (len2 < 0.000001) {\n"
             "        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n"
             "        vColor = aColor;\n"
+            "        vTime = aEndSideTimes.z;\n"
             "        return;\n"
             "    }\n"
             "    vec2 u = dir * inversesqrt(len2);\n"
@@ -101,21 +106,36 @@ namespace {
             "    }\n"
             "    vec2 base = sA;\n"
             "    float endExt = -0.4 * abs(aEndSideTimes.y);\n"
+            "    float vertTime = aEndSideTimes.z;\n"
             "    if (aEndSideTimes.x > 0.5) {\n"
             "        base = sTip;\n"
             "        endExt = isActive ? 0.0 : (0.4 * abs(aEndSideTimes.y));\n"
+            "        vertTime = isActive ? uTimeSeconds : aEndSideTimes.w;\n"
             "    }\n"
             "    vec2 pos = base + n * aEndSideTimes.y + u * endExt;\n"
             "    gl_Position = vec4(pos / uWinScale, 0.0, 1.0);\n"
             "    vColor = aColor;\n"
+            "    vTime = vertTime;\n"
             "}\n";
         static const char *fragSrc =
             "#version 410 core\n"
             "uniform float uLineAlpha;\n"
+            "uniform float uTimeSeconds;\n"
+            "uniform float uFadeDurationSeconds;\n"
             "in vec3 vColor;\n"
+            "in float vTime;\n"
             "out vec4 fragColor;\n"
             "void main() {\n"
-            "    fragColor = vec4(vColor, 1.0) * uLineAlpha;\n"
+            "    float alpha = uLineAlpha;\n"
+            "    if (uFadeDurationSeconds > 0.0) {\n"
+            "        float age = uTimeSeconds - vTime;\n"
+            "        if (age >= uFadeDurationSeconds) {\n"
+            "            discard;\n"
+            "        }\n"
+            "        float k = clamp(1.0 - age / uFadeDurationSeconds, 0.0, 1.0);\n"
+            "        alpha = min(0.92, uLineAlpha * 1.5) * (k * k);\n"
+            "    }\n"
+            "    fragColor = vec4(vColor, 1.0) * alpha;\n"
             "}\n";
 
         s_batchShader = new QOpenGLShaderProgram();
@@ -256,6 +276,8 @@ Map::draw(const ViewCtx &viewCtx, const TimeCtx &timeCtx)
                                                    QVector2D(viewCtx.getViewportWidth(),
                                                              viewCtx.getViewportHeight()));
                     s_batchShader->setUniformValue("uTimeSeconds", tNow);
+                    s_batchShader->setUniformValue("uFadeDurationSeconds",
+                                                   float(TrackLayer::cometFadeSeconds()));
                     s_batchShader->setUniformValue("uLineAlpha", s_batchWhiteBg ? 0.88f : 0.50f);
 
                     s_batchVao->bind();
@@ -321,8 +343,20 @@ Map::removeLayers(const QList<LayerId> &layerIds)
             ++i;
         }
     }
+    recomputeDuration();
     TrackLayer::bumpBatchRevision();
     emit(signalLayersRemoved(layerIds));
+}
+
+void
+Map::recomputeDuration()
+{
+    unsigned int maxDur = 0;
+    for (const LayerPtr &layer : _layers) {
+        if (layer && layer->duration() > maxDur)
+            maxDur = layer->duration();
+    }
+    _duration = maxDur;
 }
 
 int
@@ -363,6 +397,7 @@ Map::clearLayers()
     _passes.clear();
     _layers.clear();
     _layerMap.clear();
+    _duration = 0;
     TrackLayer::bumpBatchRevision();
 }
 

@@ -29,6 +29,8 @@ public:
     double getPlaybackRate() const;
 
     QString stepPlaybackRate(int delta);
+
+    void setTimeOfDayMode(bool enabled);
     
 public slots:
     void setTime(double);
@@ -54,6 +56,8 @@ protected:
     QComboBox *_playSpeedCombo;
     QStatusBar *_statusBar;
     QProgressBar *_progressBar;
+    bool _timeOfDayMode;
+    double _lastMapSeconds;
 
 };
 

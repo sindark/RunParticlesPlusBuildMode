@@ -16,7 +16,9 @@
 #include "Util.h"
 
 PlaybackWidget::PlaybackWidget(QWidget *parent) :
-    QWidget(parent)
+    QWidget(parent),
+    _timeOfDayMode(false),
+    _lastMapSeconds(0.0)
 {
     setObjectName("PlaybackWidget");
     setWindowTitle("Playback controls");
@@ -34,6 +36,9 @@ PlaybackWidget::PlaybackWidget(QWidget *parent) :
     _playSpeedCombo->addItem("64x");
     _playSpeedCombo->addItem("128x");
     _playSpeedCombo->addItem("256x");
+    _playSpeedCombo->addItem("512x");
+    _playSpeedCombo->addItem("1024x");
+    _playSpeedCombo->addItem("2048x");
     _slider = new QSlider(Qt::Horizontal, this);
     _currentTimeLineEdit = new QLineEdit(this);
     _currentTimeLineEdit->setReadOnly(true);
@@ -83,9 +88,30 @@ PlaybackWidget::stepPlaybackRate(int delta)
 }
 
 void
+PlaybackWidget::setTimeOfDayMode(bool enabled)
+{
+    _timeOfDayMode = enabled;
+    setTime(_lastMapSeconds);
+}
+
+void
 PlaybackWidget::setTime(double mapSeconds)
 {
-    QString time = Util::secondsToString(mapSeconds);
+    _lastMapSeconds = mapSeconds;
+    QString time;
+    if (_timeOfDayMode) {
+        int totalSec = std::max(0, int(mapSeconds));
+        int hours = totalSec / 3600;
+        int mins = (totalSec % 3600) / 60;
+        int secs = totalSec % 60;
+        QChar zero('0');
+        time = QString("%1:%2:%3")
+                   .arg(hours, 2, 10, zero)
+                   .arg(mins, 2, 10, zero)
+                   .arg(secs, 2, 10, zero);
+    } else {
+        time = Util::secondsToString(mapSeconds);
+    }
     _currentTimeLineEdit->setText(time);
     _slider->blockSignals(true);
     _slider->setSliderPosition(int(mapSeconds));
