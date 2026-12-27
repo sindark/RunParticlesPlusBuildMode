@@ -2,7 +2,7 @@
 
 **RunParticlesPlus** is an Apple Silicon / macOS-friendly fork of Doug Letterman's open-source C++, Qt 6, and OpenGL GPS track animator, [`dal/RunParticles`](https://github.com/dal/RunParticles).
 
-It is designed to load and smoothly animate large personal GPS archives (thousands of `.gpx` and `.fit` tracks) in real time for exploration and screen-captured visualisations, with selectable web basemaps, analytical track colouring, dynamic view-area percentiles, a live draggable in-map legend, GPS gap filtering, and customisable markers.
+It is designed to load and smoothly animate large personal GPS archives (thousands of `.gpx` and `.fit` tracks) in real time for exploration and screen-captured visualisations, with selectable web basemaps, analytical track colouring, 24-hour time-of-day playback, comet-tail fading trails, dynamic view-area percentiles, dynamic zoom-out track following, a live draggable in-map legend, GPS gap filtering, and customisable markers.
 
 ---
 
@@ -35,21 +35,30 @@ It is designed to load and smoothly animate large personal GPS archives (thousan
 - **Colour Ramps:**
   - `6-Band Discrete` vs. `Smooth Gradient`
   - `Classic Rainbow` vs. `Rocket Pop Mode (Blue-White-Red)` (median anchored at pure white)
+- **Comet-Tail / Fading Wake Trails:** Smoothly fades older trail segments behind moving markers over `5 Minutes`, `15 Minutes`, `30 Minutes`, `1 Hour`, or `2 Hours` (or `Off` for permanent trails).
 
-### 3. Live Legend Dialog & In-Map Legend Overlay
+### 3. 24-Hour Clock ("Time-of-Day") Mode & Playback Controls (`View` menu)
+- `View → 24-Hour Clock (Time-of-Day) Mode` aligns every track to its real local start time (`00:00:00`–`24:00:00`), displays the clock as `HH:MM:SS`, and adds `512x`, `1024x`, and `2048x` speeds alongside `1x`–`256x`.
+- Global hotkeys: `Space` (play/pause), `R` (pause and reset to `00:00:00`), `-` / `=` (`+`) to step playback speed with a 3-second on-map readout, `J` / `K` / `L` (reverse / pause / forward), and `?` or `/` to toggle the centred **Keyboard Shortcuts Cheat Sheet** (`Esc` or click to close).
+
+### 4. Dynamic Zoom Modes (`View → Dynamic Zoom Mode`)
+- Mutually exclusive camera/scaling group letting you choose **Neither**, **Current View Area Percentiles (Dynamic Zoom Colouring)**, or **Zoom Out Dynamically to Follow Tracks (Zoom-Out Only)**.
+- **Zoom Out Dynamically to Follow Tracks** smoothly zooms out whenever active markers approach within ~18 logical pixels of the window edge, never zooms back in during playback, and ignores GPS gap teleports.
+
+### 5. Live Legend Dialog & In-Map Legend Overlay
 - **Legend Dialog:** Explicitly states whether thresholds reflect `Whole dataset percentiles` or `Current view area percentiles`, shows selectable legend rows, and provides a one-click `Copy Legend Text` box formatted safely for YouTube descriptions (using `under`, `over`, `–`, and `→` with no `<` or `>` characters).
 - **In-Map Legend Overlay:** Optional live legend card rendered directly inside the map viewport with corner presets (`Top-Left`, `Top-Right`, `Bottom-Left`, `Bottom-Right`), automatic dark/light card styling based on the active basemap, and click-and-drag custom placement.
 
-### 4. GPS Gap Filter (`Colouring` / GPX Import)
+### 6. GPS Gap Filter (`Colouring` / GPX Import)
 - Suppresses straight jump lines larger than a configurable threshold (default `300 m`) using raw GPS step distances—cleaning up signal-loss teleports without breaking legitimate straight roads when zoomed out.
 - Optional `<trkseg>` break handling and `Hide Dots During GPS Gaps` toggle.
 - `GpxHandler` parses `<ele>` (elevation), `<type>` (activity type), and `<trkseg>` breaks.
 
-### 5. High-Speed Batched OpenGL Rendering
+### 7. High-Speed Batched OpenGL Rendering
 - **Merged Line Batch:** Visible unselected tracks are merged into a single `GL_TRIANGLES` buffer sorted by `timeStart` and extruded in a vertex shader (avoiding Apple M1's slow Geometry Shader emulation), with smooth per-fragment clipping at `uTimeSeconds` right behind each moving particle.
 - **Instanced Marker Batch:** All active particle markers render in a single `glDrawArraysInstanced` draw call, keeping animation fluid even with 2,358+ simultaneous tracks.
 
-### 6. Customisable Markers (`Markers` menu)
+### 8. Customisable Markers (`Markers` menu)
 - Marker styles:
   - `Classic Dot (With Rim)`
   - `Soft Glowing Spark`
@@ -59,9 +68,9 @@ It is designed to load and smoothly animate large personal GPS archives (thousan
   - `None (Trails Only)`
 - Adjustable `Marker Size` (`0.7x–3.0x`).
 
-### 7. Framing & Window Management
+### 9. Framing & Window Management
 - Default startup view centred on Toronto from the Lakeshore to the Beltline Trail, plus `View → Centre on Toronto`.
-- Non-overlapping 3-window startup layout (`Window → Arrange Windows`) tailored for live screen capture.
+- Non-overlapping 3-window startup layout (`Window → Arrange Windows (Non-Overlapping)`) tailored for live screen capture.
 
 ---
 
@@ -79,14 +88,14 @@ RunParticlesPlus depends only on **Qt 6** (`widgets`, `opengl`, `openglwidgets`,
 
 ---
 
-## Project Continuity & AI Handoff Documentation
+## Project Continuity & Development Guide
 
-Development conventions, feature design rationales, urban GPS lessons from published visualisations, technical gotchas, and the step-by-step **Gemini Instance Handoff Procedure** are maintained in [`HANDOFF.md`](HANDOFF.md).
+Development conventions, feature design rationales, urban GPS lessons from published visualisations, technical gotchas, and the **AI Studio Build Handoff & Continuity Guide** are maintained in [`HANDOFF.md`](HANDOFF.md).
 
 ---
 
 ## Credits & Licence
 
 - Upstream project: [`dal/RunParticles`](https://github.com/dal/RunParticles) by **Doug Letterman**.
-- Licensed under the **GNU General Public License v3.0 (GPLv3)** — see `LICENSE` for details.
+- Licensed under the **GNU General Public License v3.0 (GPLv3)** — see [`LICENSE.txt`](LICENSE.txt) for details.
 - Map tiles and imagery remain subject to the terms and attribution requirements of their respective providers (OpenStreetMap contributors, Esri, Google, CARTO, and OpenTopoMap).

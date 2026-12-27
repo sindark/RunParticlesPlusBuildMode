@@ -65,4 +65,5 @@ Temporary Items
 # Custom
 moc_*
 *.mak
-
+xcode/Makefile
+resources/RunParticles.icns
